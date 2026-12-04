@@ -4,8 +4,6 @@
 # Colors, section separators, and labeled fields only.
 #
 
-declare -F print_init >/dev/null 2>&1 && return 0
-
 COLOR_RESET=""
 COLOR_BOLD=""
 COLOR_COMMIT=""
@@ -59,6 +57,7 @@ print_section() {
 	for ((i = 0; i < width; i++)); do
 		printf '-'
 	done
+
 	printf '%s\n' "${COLOR_RESET}"
 
 	return 0
@@ -112,7 +111,6 @@ print_field() {
 # - 0 always
 print_paths() {
 	local path_value
-
 	for path_value in "$@"; do
 		if [[ -n "${path_value}" ]]; then
 			printf '         %s%s%s\n' "${COLOR_PATH}" "${path_value}" "${COLOR_RESET}"
@@ -121,5 +119,10 @@ print_paths() {
 
 	return 0
 }
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+	echo "print.sh:: source this file from tell-me-about.sh; do not run it directly" >&2
+	exit 1
+fi
 
 print_init || true

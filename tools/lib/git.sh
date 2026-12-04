@@ -3,8 +3,6 @@
 # Shared git helpers for the orchestrator and tools.
 #
 
-declare -F git_cmd >/dev/null 2>&1 && return 0
-
 # Runs git with optional repository path from REPO_PATH
 #
 # Inputs:
@@ -14,7 +12,8 @@ declare -F git_cmd >/dev/null 2>&1 && return 0
 # - Git command stdout
 #
 # Returns:
-# - Git command exit status
+# - 0 when git succeeds
+# - 1 when git fails
 git_cmd() {
 	local git_args=("$@")
 
@@ -43,11 +42,12 @@ resolve_remote_owner_repo() {
 		else
 			echo "resolve_remote_owner_repo:: Failed to get git remote URL" >&2
 		fi
+
 		return 1
 	fi
 
-	local repo_owner
-	local repo_name
+	local repo_owner=""
+	local repo_name=""
 	if [[ "${remote_url}" =~ ^https://github.com/([^/]+)/([^/]+) ]]; then
 		repo_owner="${BASH_REMATCH[1]}"
 		repo_name="${BASH_REMATCH[2]%.git}"
@@ -81,8 +81,14 @@ git_validate_repo() {
 		else
 			echo "git_validate_repo:: Not in a git repository" >&2
 		fi
+
 		return 1
 	fi
 
 	return 0
 }
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+	echo "git.sh:: source this file from tell-me-about.sh; do not run it directly" >&2
+	exit 1
+fi

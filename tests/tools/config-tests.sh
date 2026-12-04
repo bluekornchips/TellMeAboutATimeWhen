@@ -3,23 +3,33 @@
 # Test suite for tools/lib/config.sh
 #
 
+# Resolve script paths for the suite
+#
+# Side Effects:
+# - Exports GIT_ROOT, SCRIPT, and HELPER
+#
+# Returns:
+# - 0 on success
 setup_file() {
 	# shellcheck disable=SC1090
 	source "$(git rev-parse --show-toplevel)/tests/helpers/bats-setup.sh"
 	bats_resolve_paths "tools/lib/config.sh" || return 1
-	# shellcheck disable=SC1090
-	source "${HELPER}"
-	init_shared_fixtures || return 1
 
 	return 0
 }
 
+# Source libs and clear config globals
+#
+# Side Effects:
+# - Sources shared libs
+# - Clears AUTHOR, GITHUB_USER, TELLME_CONFIG, and REPOS
+#
+# Returns:
+# - 0 on success
 setup() {
 	TEST_DIR="${BATS_TEST_TMPDIR:-$(mktemp -d)}"
 	export TEST_DIR
 	cd "${GIT_ROOT}" || return 1
-	# shellcheck disable=SC1090
-	source "${HELPER}"
 	# shellcheck disable=SC1090
 	source "${GIT_ROOT}/tests/helpers/bats-setup.sh"
 	bats_source_libs
@@ -56,11 +66,15 @@ setup() {
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == "${abs_path}" ]]
 
-	run expand_repo_path "~/repos/app"
+	local tilde_char='~'
+	local tilde_path="${tilde_char}/repos/app"
+	run expand_repo_path "${tilde_path}"
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == "${HOME}/repos/app" ]]
 
-	run expand_repo_path '$(pwd)/repo'
+	local dollar='$'
+	local cmd_sub_path="${dollar}(pwd)/repo"
+	run expand_repo_path "${cmd_sub_path}"
 	[[ "${status}" -ne 0 ]]
 	echo "${output}" | grep -q "command substitution"
 

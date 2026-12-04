@@ -149,7 +149,7 @@ $OUTPUT_DIR/{repo_name}/{branch}/{author}/
         `-- transcript.txt
 ```
 
-Branch and author path segments are lowercased and sanitized for the filesystem. The CLI creates `meetings/` and `prs/`; the parent skill fills meeting files and reads both commit-linked and involvement PR evidence.
+The author path segment is lowercased. The branch segment keeps its letters. Both segments replace characters that are unsafe in a path. The CLI creates `prs/` when `github` stays enabled and `meetings/` when `coworker` stays enabled. The parent skill fills meeting files and reads both commit-linked and involvement PR evidence.
 
 Child skills write distinct report files under `updates/`:
 

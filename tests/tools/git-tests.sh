@@ -3,6 +3,14 @@
 # Test suite for tools/lib/git.sh
 #
 
+# Resolve paths and initialize shared fixtures
+#
+# Side Effects:
+# - Exports GIT_ROOT, SCRIPT, and HELPER
+# - Sources HELPER and initializes shared fixtures
+#
+# Returns:
+# - 0 on success
 setup_file() {
 	# shellcheck disable=SC1090
 	source "$(git rev-parse --show-toplevel)/tests/helpers/bats-setup.sh"
@@ -14,6 +22,14 @@ setup_file() {
 	return 0
 }
 
+# Source libs and reset per-test state
+#
+# Side Effects:
+# - Sources HELPER and shared libs
+# - Exports REPO_PATH
+#
+# Returns:
+# - 0 on success
 setup() {
 	TEST_DIR="${BATS_TEST_TMPDIR:-$(mktemp -d)}"
 	export TEST_DIR
@@ -28,7 +44,6 @@ setup() {
 	return 0
 }
 
-# git_cmd
 @test "git_cmd:: uses current directory when REPO_PATH is not set" {
 	create_worktree_repo "${TEST_DIR}/repo1"
 	cd "${TEST_DIR}/repo1"
@@ -51,7 +66,6 @@ setup() {
 	[[ "$output" == "$repo2_git_dir" ]]
 }
 
-# resolve_remote_owner_repo
 @test "resolve_remote_owner_repo:: extracts owner and name from HTTPS URL" {
 	create_worktree_repo "${TEST_DIR}/repo1"
 	cd "${TEST_DIR}/repo1"
@@ -96,7 +110,6 @@ setup() {
 	echo "$output" | grep -q "Unsupported git remote URL format"
 }
 
-# git_validate_repo
 @test "git_validate_repo:: fails when not in git repository" {
 	local no_repo_dir="${TEST_DIR}/no_repo"
 	mkdir -p "$no_repo_dir"

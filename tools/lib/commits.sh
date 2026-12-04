@@ -3,8 +3,6 @@
 # Commit selection, period, and diff helpers for tell-me-about.sh.
 #
 
-declare -F get_commits >/dev/null 2>&1 && return 0
-
 # Parses and validates a date string in YYYY-MM-DD format
 #
 # Inputs:
@@ -141,55 +139,10 @@ append_unique_commit() {
 	return 0
 }
 
-# Adds merge commits whose subject contains AUTHOR
-#
-# Inputs:
-# - $1: since_date
-# - $2: until_date
-#
-# Side Effects:
-# - Appends matching hashes to COMMITS
-#
-# Returns:
-# - 0 on success
-# - 1 on failure
-collect_merge_commits_for_author() {
-	local since_date="$1"
-	local until_date="$2"
-
-	local author_lower
-	if ! author_lower=$(printf '%s' "${AUTHOR}" | tr '[:upper:]' '[:lower:]'); then
-		author_lower="${AUTHOR}"
-	fi
-
-	local log_output
-	if ! log_output=$(git_cmd log --merges --pretty=format:"%h%x1f%s" --since="${since_date}" --until="${until_date}" "${BRANCH}" 2>/dev/null); then
-		echo "collect_merge_commits_for_author:: Failed to get merge commit list" >&2
-		return 1
-	fi
-
-	local hash
-	local subject
-	local subject_lower
-	while IFS=$'\x1f' read -r hash subject; do
-		if [[ -z "${hash}" ]]; then
-			continue
-		fi
-		if ! subject_lower=$(printf '%s' "${subject}" | tr '[:upper:]' '[:lower:]'); then
-			subject_lower="${subject}"
-		fi
-		if [[ "${subject_lower}" == *"${author_lower}"* ]]; then
-			append_unique_commit "${hash}"
-		fi
-	done <<<"${log_output}"
-
-	return 0
-}
-
 # Retrieves commits matching author criteria
 #
 # Side Effects:
-# - Sets COMMITS to an array of commit hashes
+# - Sets COMMITS to an array of commit hashes from git log --author
 #
 # Returns:
 # - 0 on success
@@ -215,8 +168,6 @@ get_commits() {
 	while IFS= read -r hash; do
 		append_unique_commit "${hash}"
 	done <<<"${log_output}"
-
-	collect_merge_commits_for_author "${since_date}" "${until_date}" || return 1
 
 	return 0
 }
@@ -246,20 +197,28 @@ write_commit_details() {
 		return 1
 	fi
 
-	if [[ ! -f "${output_file}" ]]; then
-		local failed=0
-		if ! git_cmd log -p --format="%B" -n 1 "${commit}" >>"${output_file}" 2>/dev/null; then
-			echo "write_commit_details:: Failed to get commit details for ${commit}" >&2
-			failed=1
-		fi
+	[[ -f "${output_file}" ]] && return 0
 
-		if ! git_cmd diff-tree --no-commit-id --name-only -r "${commit}" >>"${output_file}" 2>/dev/null; then
-			echo "write_commit_details:: Failed to get changed files for ${commit}" >&2
-			failed=1
-		fi
+	local failed=0
+	if ! git_cmd log -p --format="%B" -n 1 "${commit}" >>"${output_file}" 2>/dev/null; then
+		echo "write_commit_details:: Failed to get commit details for ${commit}" >&2
+		failed=1
+	fi
 
-		[[ "${failed}" -ne 0 ]] && return 1
+	if ! git_cmd diff-tree --no-commit-id --name-only -r "${commit}" >>"${output_file}" 2>/dev/null; then
+		echo "write_commit_details:: Failed to get changed files for ${commit}" >&2
+		failed=1
+	fi
+
+	if [[ "${failed}" -ne 0 ]]; then
+		rm -f "${output_file}"
+		return 1
 	fi
 
 	return 0
 }
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+	echo "commits.sh:: source this file from tell-me-about.sh; do not run it directly" >&2
+	exit 1
+fi

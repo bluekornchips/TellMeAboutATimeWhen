@@ -3,6 +3,14 @@
 # Test suite for tools/lib/commits.sh
 #
 
+# Resolve paths and initialize shared fixtures
+#
+# Side Effects:
+# - Exports GIT_ROOT, SCRIPT, and HELPER
+# - Sources HELPER and initializes shared fixtures
+#
+# Returns:
+# - 0 on success
 setup_file() {
 	# shellcheck disable=SC1090
 	source "$(git rev-parse --show-toplevel)/tests/helpers/bats-setup.sh"
@@ -14,6 +22,14 @@ setup_file() {
 	return 0
 }
 
+# Source libs and clear period and commit globals
+#
+# Side Effects:
+# - Sources HELPER and shared libs
+# - Clears period, author, branch, and COMMITS
+#
+# Returns:
+# - 0 on success
 setup() {
 	TEST_DIR="${BATS_TEST_TMPDIR:-$(mktemp -d)}"
 	export TEST_DIR

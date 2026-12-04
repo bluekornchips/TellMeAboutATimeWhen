@@ -43,28 +43,10 @@ bats_resolve_paths() {
 	return 0
 }
 
-# Unsets library sentinel functions so sourced libs reinitialize
-#
-# Returns:
-# - 0 always
-bats_unset_load_guards() {
-	unset -f print_init print_section print_field print_paths 2>/dev/null || true
-	unset -f require_cmd array_contains 2>/dev/null || true
-	unset -f extract_ticket_ids_from_text validate_subject_prefix \
-		extract_ticket_ids write_ticket_details 2>/dev/null || true
-	unset -f git_cmd resolve_remote_owner_repo git_validate_repo 2>/dev/null || true
-	unset -f resolve_tellme_config expand_repo_path load_tellme_config 2>/dev/null || true
-	unset -f parse_date determine_period_dates sanitize_names \
-		append_unique_commit collect_merge_commits_for_author get_commits write_commit_details \
-		2>/dev/null || true
-
-	return 0
-}
-
 # Sources shared libs and an optional tool script
 #
 # Inputs:
-# - $1: optional tool script path; when set, sourced with the direct-run guard
+# - $1: optional tool script path
 #
 # Side Effects:
 # - Sources print, util, git, tickets, config, and commits libs
@@ -76,29 +58,23 @@ bats_unset_load_guards() {
 bats_source_libs() {
 	local tool_script="${1:-}"
 
-	bats_unset_load_guards
-
 	# shellcheck disable=SC1090
-	source "${GIT_ROOT}/tools/lib/print.sh"
+	source "${GIT_ROOT}/tools/lib/print.sh" || return 1
 	# shellcheck disable=SC1090
-	source "${GIT_ROOT}/tools/lib/util.sh"
+	source "${GIT_ROOT}/tools/lib/util.sh" || return 1
 	# shellcheck disable=SC1090
-	source "${GIT_ROOT}/tools/lib/git.sh"
+	source "${GIT_ROOT}/tools/lib/git.sh" || return 1
 	# shellcheck disable=SC1090
-	source "${GIT_ROOT}/tools/lib/tickets.sh"
+	source "${GIT_ROOT}/tools/lib/tickets.sh" || return 1
 	# shellcheck disable=SC1090
-	source "${GIT_ROOT}/tools/lib/config.sh"
+	source "${GIT_ROOT}/tools/lib/config.sh" || return 1
 	# shellcheck disable=SC1090
-	source "${GIT_ROOT}/tools/lib/commits.sh"
+	source "${GIT_ROOT}/tools/lib/commits.sh" || return 1
 
 	if [[ -n "${tool_script}" ]]; then
-		set +e
 		# shellcheck disable=SC1090
-		source "${tool_script}" || true
-		set -e
+		source "${tool_script}" || return 1
 	fi
-
-	print_init
 
 	return 0
 }
@@ -119,13 +95,14 @@ assert_rejects_direct_execution() {
 		return 1
 	fi
 
+	local status=0
 	local output
-	local status
 	output=$("${script_path}" 2>&1) && status=0 || status=$?
 	if [[ "${status}" -ne 1 ]]; then
 		echo "assert_rejects_direct_execution:: expected exit 1, got ${status}" >&2
 		return 1
 	fi
+
 	if ! echo "${output}" | grep -q "do not run it directly"; then
 		echo "assert_rejects_direct_execution:: missing direct-run message" >&2
 		return 1
@@ -133,3 +110,8 @@ assert_rejects_direct_execution() {
 
 	return 0
 }
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+	echo "bats-setup.sh:: source this file from Bats tests; do not run it directly" >&2
+	exit 1
+fi

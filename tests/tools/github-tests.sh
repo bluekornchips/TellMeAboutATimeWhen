@@ -3,6 +3,14 @@
 # Test suite for tools/github.sh
 #
 
+# Resolve paths and initialize shared fixtures
+#
+# Side Effects:
+# - Exports GIT_ROOT, SCRIPT, and HELPER
+# - Sources HELPER and initializes shared fixtures
+#
+# Returns:
+# - 0 on success
 setup_file() {
 	# shellcheck disable=SC1090
 	source "$(git rev-parse --show-toplevel)/tests/helpers/bats-setup.sh"
@@ -19,6 +27,15 @@ setup_file() {
 	return 0
 }
 
+# Source libs and clear GITHUB_USER
+#
+# Side Effects:
+# - Sources HELPER, shared libs, and SCRIPT
+# - Exports REPO_PATH
+# - Unsets GITHUB_USER
+#
+# Returns:
+# - 0 on success
 setup() {
 	TEST_DIR="${BATS_TEST_TMPDIR:-$(mktemp -d)}"
 	export TEST_DIR
@@ -34,52 +51,88 @@ setup() {
 	return 0
 }
 
-# JSON payloads the gh mocks return. Each test wires these into its own gh
-# stub so the dispatch stays visible in the test body.
-
-# gh api response linking a commit to PR 123
+# Prints a commit pulls API array with one PR and the mapped fields
+#
+# Outputs:
+# - JSON array to stdout
+#
+# Returns:
+# - 0 always
 fixture_commit_prs() {
-	printf '%s\n' '[{"number": 123}]'
+	printf '%s\n' '[{"number":123,"title":"Test PR","url":"https://github.com/owner/repo/pull/123","state":"MERGED","mergedAt":"2025-01-20T10:00:00Z","createdAt":"2025-01-19T10:00:00Z","body":"Test PR body"}]'
+
+	return 0
 }
 
-# gh pr view response, minimal shape
-fixture_pr_view() {
-	printf '%s\n' '{"number":123,"title":"Test PR"}'
-}
-
-# gh pr view response, full shape for a merged PR
-fixture_pr_view_merged() {
-	printf '%s\n' '{"number":123,"title":"Test PR","url":"https://github.com/owner/repo/pull/123","state":"MERGED","mergedAt":"2025-01-20T10:00:00Z","createdAt":"2025-01-19T10:00:00Z","body":"Test PR body"}'
-}
-
-# gh pr list response with one PR merged by testuser and one merged by another
+# Prints a pr list response with one PR merged by testuser and one by another
+#
+# Outputs:
+# - JSON array to stdout
+#
+# Returns:
+# - 0 on success
 fixture_pr_list_mixed_mergers() {
 	jq -nc '[
 		{number:10,title:"Mine",url:"https://example/10",state:"MERGED",mergedAt:"2026-09-02T00:00:00Z",mergedBy:{login:"testuser"}},
 		{number:11,title:"Theirs",url:"https://example/11",state:"MERGED",mergedAt:"2026-09-03T00:00:00Z",mergedBy:{login:"someone-else"}}
 	]'
+
+	return 0
 }
 
-# gh pr list response with a single PR numbered $1 merged by testuser
+# Prints a pr list response with a single PR numbered $1 merged by testuser
+#
+# Inputs:
+# - $1: pull request number
+#
+# Outputs:
+# - JSON array to stdout
+#
+# Returns:
+# - 0 on success
 fixture_pr_list_merged() {
 	jq -nc --argjson number "$1" \
 		'[{number:$number,title:"ok",url:"https://example/1",state:"MERGED",mergedAt:"2026-09-02T00:00:00Z",mergedBy:{login:"testuser"}}]'
+
+	return 0
 }
 
-# gh search prs response with a single PR numbered $1 titled $2
+# Prints a search prs response with a single PR numbered $1 titled $2
+#
+# Inputs:
+# - $1: pull request number
+# - $2: title
+#
+# Outputs:
+# - JSON array to stdout
+#
+# Returns:
+# - 0 on success
 fixture_search_pr() {
 	jq -nc --argjson number "$1" --arg title "$2" \
 		'[{number:$number,title:$title,url:"https://example/1",state:"open",author:"other",createdAt:"2026-09-01T00:00:00Z",updatedAt:"2026-09-03T00:00:00Z",body:"b",closedAt:null}]'
+
+	return 0
 }
 
-# gh search prs response with $1 PRs, used to hit the result limit
+# Prints a search prs response with $1 PRs, used to hit the result limit
+#
+# Inputs:
+# - $1: number of PRs to emit
+#
+# Outputs:
+# - JSON array to stdout
+#
+# Returns:
+# - 0 on success
 fixture_search_prs_many() {
 	jq -nc --argjson count "$1" \
 		'[range($count) | {number:.,title:"t",url:"u",state:"open",closedAt:null}]'
+
+	return 0
 }
 
-# check_github_dependencies
-@test "check_github_dependencies:: fails when jq is not installed" {
+@test "check_github:: fails when jq is not installed" {
 	command() {
 		if [[ "$1" == "-v" ]]; then
 			if [[ "$2" == "jq" ]]; then
@@ -88,21 +141,24 @@ fixture_search_prs_many() {
 				return 0
 			fi
 		fi
-		command "$@"
+
+		builtin command "$@"
 	}
 
 	gh() {
 		return 0
 	}
 
-	run check_github_dependencies
+	AUTHOR="testuser"
+
+	run check_github
 	[[ "$status" -eq 1 ]]
 	echo "$output" | grep -q "jq is required"
 
 	unset -f command gh
 }
 
-@test "check_github_dependencies:: fails when gh is not installed" {
+@test "check_github:: fails when gh is not installed" {
 	command() {
 		if [[ "$1" == "-v" ]]; then
 			if [[ "$2" == "jq" ]]; then
@@ -111,71 +167,47 @@ fixture_search_prs_many() {
 				return 1
 			fi
 		fi
-		command "$@"
+
+		builtin command "$@"
 	}
 
-	jq() {
-		return 0
-	}
+	AUTHOR="testuser"
 
-	run check_github_dependencies
+	run check_github
 	[[ "$status" -eq 1 ]]
-	echo "$output" | grep -q "GitHub CLI.*not installed"
+	echo "$output" | grep -q "gh is required"
 
-	unset -f command jq
+	unset -f command
 }
 
-@test "check_github_dependencies:: succeeds when dependencies are available" {
+@test "check_github:: succeeds when dependencies are available" {
 	AUTHOR="testuser"
 
 	gh() {
 		return 0
 	}
 
-	jq() {
-		return 0
-	}
-
-	run check_github_dependencies
+	run check_github
 	[[ "$status" -eq 0 ]]
 
-	unset -f gh jq
+	unset -f gh
 }
 
-@test "check_github_dependencies:: fails when not authenticated" {
+@test "check_github:: fails when not authenticated" {
+	AUTHOR="testuser"
+
 	gh() {
 		[[ "$1 $2" == "auth status" ]] && return 1
 		return 0
 	}
 
-	jq() {
-		return 0
-	}
-
-	run check_github_dependencies
+	run check_github
 	[[ "$status" -eq 1 ]]
 	echo "$output" | grep -q "GitHub CLI is not authenticated"
 
-	unset -f gh jq
+	unset -f gh
 }
 
-# needs_pr_refresh
-@test "needs_pr_refresh:: true when missing or empty array" {
-	local prs_file="${TEST_DIR}/pr.json"
-
-	run needs_pr_refresh "${prs_file}"
-	[[ "$status" -eq 0 ]]
-
-	echo '[]' >"${prs_file}"
-	run needs_pr_refresh "${prs_file}"
-	[[ "$status" -eq 0 ]]
-
-	echo '[{"number":1}]' >"${prs_file}"
-	run needs_pr_refresh "${prs_file}"
-	[[ "$status" -eq 1 ]]
-}
-
-# write_pr_details
 @test "write_pr_details:: fails when commit is not set" {
 	local prs_file="${TEST_DIR}/test_prs.json"
 	touch "$prs_file"
@@ -201,7 +233,6 @@ fixture_search_prs_many() {
 	local prs_file="${TEST_DIR}/test_prs.json"
 	local commit
 	commit=$(git rev-parse HEAD)
-	touch "$prs_file"
 	AUTHOR="testuser"
 
 	git remote add origin "https://github.com/owner/repo.git" 2>/dev/null || git remote set-url origin "https://github.com/owner/repo.git"
@@ -210,25 +241,37 @@ fixture_search_prs_many() {
 		case "$1 $2" in
 		"auth status") return 0 ;;
 		"api "*) fixture_commit_prs ;;
-		"pr view") fixture_pr_view ;;
 		esac
-	}
-
-	jq() {
-		if [[ "$1" == "-r" && "$2" == ".[].number" ]]; then
-			echo "123"
-		elif [[ "$1" == "-s" ]]; then
-			cat >/dev/null
-			echo '[{"number":123,"title":"Test PR"}]'
-		fi
-		return 0
 	}
 
 	run write_pr_details "$commit" "$prs_file"
 	[[ "$status" -eq 0 ]]
 	[[ -f "$prs_file" ]]
+	grep -q '"number": *123' "$prs_file"
+	grep -q '"title": *"Test PR"' "$prs_file"
 
-	unset -f gh jq
+	unset -f gh
+}
+
+@test "write_pr_details:: leaves no file when lookup fails" {
+	create_worktree_repo "${TEST_DIR}/repo"
+	cd "${TEST_DIR}/repo"
+
+	local prs_file="${TEST_DIR}/missing-prs.json"
+	local commit
+	commit=$(git rev-parse HEAD)
+
+	git remote add origin "https://github.com/owner/repo.git" 2>/dev/null || git remote set-url origin "https://github.com/owner/repo.git"
+
+	gh() {
+		return 1
+	}
+
+	run write_pr_details "$commit" "$prs_file"
+	[[ "$status" -eq 1 ]]
+	[[ ! -f "$prs_file" ]]
+
+	unset -f gh
 }
 
 @test "get_pr_details:: fails when commit hash cannot be resolved" {
@@ -238,10 +281,8 @@ fixture_search_prs_many() {
 	git remote add origin "https://github.com/owner/repo.git" 2>/dev/null || git remote set-url origin "https://github.com/owner/repo.git"
 
 	git() {
-		if [[ "$1" == "rev-parse" ]]; then
-			return 1
-		fi
-		command git "$@"
+		[[ "$1" == "rev-parse" ]] && return 1
+		builtin command git "$@"
 	}
 
 	run get_pr_details "test123"
@@ -281,22 +322,14 @@ fixture_search_prs_many() {
 	gh() {
 		case "$1 $2" in
 		"api "*) fixture_commit_prs ;;
-		"pr view") fixture_pr_view ;;
 		esac
-	}
-
-	jq() {
-		if [[ "$1" == "-r" && "$2" == ".[].number" ]]; then
-			echo "123"
-		fi
-		return 0
 	}
 
 	run get_pr_details "$commit"
 	[[ "$status" -eq 0 ]]
-	echo "$output" | grep -q '"number":123'
+	echo "$output" | grep -q '"number": *123'
 
-	unset -f gh jq
+	unset -f gh
 }
 
 @test "get_pr_details:: fails with unsupported remote URL format" {
@@ -314,7 +347,7 @@ fixture_search_prs_many() {
 	echo "$output" | grep -qE "resolve_remote_owner_repo:: Unsupported git remote URL format"
 }
 
-@test "get_pr_details:: returns empty when no PRs found" {
+@test "get_pr_details:: returns empty array when no PRs found" {
 	create_worktree_repo "${TEST_DIR}/repo"
 	cd "${TEST_DIR}/repo"
 
@@ -330,7 +363,8 @@ fixture_search_prs_many() {
 	}
 
 	run get_pr_details "$commit"
-	[[ "$status" -eq 1 ]]
+	[[ "$status" -eq 0 ]]
+	[[ "$output" == "[]" ]]
 
 	unset -f gh
 }
@@ -347,27 +381,18 @@ fixture_search_prs_many() {
 	gh() {
 		case "$1 $2" in
 		"api "*) fixture_commit_prs ;;
-		"pr view") fixture_pr_view_merged ;;
 		esac
-	}
-
-	jq() {
-		if [[ "$1" == "-r" && "$2" == ".[].number" ]]; then
-			echo "123"
-		fi
-		return 0
 	}
 
 	run get_pr_details "$commit"
 	[[ "$status" -eq 0 ]]
-	echo "$output" | grep -q '"number":123'
-	echo "$output" | grep -q '"title":"Test PR"'
-	echo "$output" | grep -q '"state":"MERGED"'
+	echo "$output" | grep -q '"number": *123'
+	echo "$output" | grep -q '"title": *"Test PR"'
+	echo "$output" | grep -q '"state": *"MERGED"'
 
-	unset -f gh jq
+	unset -f gh
 }
 
-# set_github_user
 @test "set_github_user:: uses username-shaped AUTHOR" {
 	AUTHOR="testuser"
 	GITHUB_USER=""
@@ -402,7 +427,6 @@ fixture_search_prs_many() {
 	echo "$output" | grep -q -- "--github-user is required"
 }
 
-# search_prs_by_involvement
 @test "search_prs_by_involvement:: lists merged PRs and keeps only those the login merged" {
 	PERIOD_START="2026-09-01"
 	PERIOD_END="2026-09-14"
@@ -430,7 +454,7 @@ fixture_search_prs_many() {
 	unset -f gh
 }
 
-@test "search_prs_by_involvement:: warns when the result limit is hit" {
+@test "search_prs_by_involvement:: fails when the result limit is hit" {
 	PERIOD_START="2026-09-01"
 	PERIOD_END="2026-09-14"
 
@@ -442,8 +466,9 @@ fixture_search_prs_many() {
 	}
 
 	run search_prs_by_involvement "reviewed" "testuser" "owner/repo"
-	[[ "$status" -eq 0 ]]
+	[[ "$status" -eq 1 ]]
 	echo "$output" | grep -q "hit the 100 result limit"
+	! echo "$output" | grep -qE '"number"'
 
 	unset -f gh
 }
@@ -521,7 +546,6 @@ fixture_search_prs_many() {
 	echo "$output" | grep -q "Unknown role"
 }
 
-# write_involvement_prs
 @test "write_involvement_prs:: writes three indexes" {
 	create_worktree_repo "${TEST_DIR}/repo"
 	cd "${TEST_DIR}/repo"
@@ -561,7 +585,7 @@ fixture_search_prs_many() {
 	unset -f gh
 }
 
-@test "write_involvement_prs:: writes empty indexes and fails when a role fetch fails" {
+@test "write_involvement_prs:: leaves failed role unset and fails" {
 	create_worktree_repo "${TEST_DIR}/repo"
 	cd "${TEST_DIR}/repo"
 	git remote add origin "https://github.com/owner/repo.git" 2>/dev/null || git remote set-url origin "https://github.com/owner/repo.git"
@@ -589,11 +613,10 @@ fixture_search_prs_many() {
 
 	run write_involvement_prs "${out_root}"
 	[[ "$status" -eq 1 ]]
-	[[ -f "${out_root}/prs/reviewed/index.json" ]]
+	[[ ! -f "${out_root}/prs/reviewed/index.json" ]]
 	[[ ! -f "${out_root}/prs/.signature" ]]
-	grep -q '\[\]' "${out_root}/prs/reviewed/index.json"
 	grep -qE '"number"[[:space:]]*:[[:space:]]*2' "${out_root}/prs/merged/index.json"
-	echo "$output" | grep -q "Writing empty reviewed index"
+	echo "$output" | grep -q "Failed reviewed search, leaving index unset"
 
 	unset -f gh
 }
@@ -770,7 +793,7 @@ fixture_search_prs_many() {
 	run write_involvement_prs "${out_root}"
 	[[ "$status" -eq 1 ]]
 	[[ ! -f "${out_root}/prs/.signature" ]]
-	grep -q '\[\]' "${out_root}/prs/reviewed/index.json"
+	[[ ! -f "${out_root}/prs/reviewed/index.json" ]]
 
 	unset -f gh
 }

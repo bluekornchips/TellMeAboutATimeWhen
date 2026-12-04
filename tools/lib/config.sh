@@ -3,8 +3,6 @@
 # tell-me-about.json resolve, path expand, and load helpers
 #
 
-declare -F resolve_tellme_config >/dev/null 2>&1 && return 0
-
 # Resolves the tell-me-about.json path
 #
 # Outputs:
@@ -19,11 +17,12 @@ resolve_tellme_config() {
 	fi
 
 	local lib_dir
-	local root
 	lib_dir=$(dirname "${BASH_SOURCE[0]}")
 	if [[ "${lib_dir}" != /* ]]; then
 		lib_dir="$(cd "${lib_dir}" && pwd)"
 	fi
+
+	local root
 	root="$(cd "${lib_dir}/../.." && pwd)"
 
 	echo "${root}/tell-me-about.json"
@@ -52,7 +51,7 @@ expand_repo_path() {
 
 	# shellcheck disable=SC2016 # literal $( detects command substitution in paths
 	local dollar_paren='$('
-	local backtick
+	local backtick=""
 	printf -v backtick '%s' '`'
 	if [[ "${raw}" == *"${dollar_paren}"* || "${raw}" == *"${backtick}"* ]]; then
 		echo "expand_repo_path:: path must not contain command substitution" >&2
@@ -60,14 +59,13 @@ expand_repo_path() {
 	fi
 
 	local path="${raw}"
-	local tilde='~'
-	local tilde_slash="${tilde}/"
-	if [[ "${path}" == "${tilde}" || "${path}" == "${tilde_slash}"* ]]; then
+	if [[ "${path}" == \~ || "${path}" == \~/* ]]; then
 		if [[ -z "${HOME:-}" ]]; then
 			echo "expand_repo_path:: HOME is not set" >&2
 			return 1
 		fi
-		if [[ "${path}" == "${tilde}" ]]; then
+
+		if [[ "${path}" == \~ ]]; then
 			path="${HOME}"
 		else
 			path="${HOME}/${path:2}"
@@ -118,20 +116,15 @@ load_tellme_config() {
 		return 1
 	fi
 
-	local raw_path branch expanded
+	local raw_path
 	while IFS= read -r raw_path; do
-		if ! IFS= read -r branch; then
-			echo "load_tellme_config:: ${config_file} needs repos with path and branch" >&2
-			return 1
-		fi
+		local branch=""
+		IFS= read -r branch
+
+		local expanded
 		expanded=$(expand_repo_path "${raw_path}") || return 1
 		REPOS+=("${expanded}:${branch}")
 	done < <(jq -r '.repos[] | .path, .branch' "${config_file}")
-
-	if [[ "${#REPOS[@]}" -eq 0 ]]; then
-		echo "load_tellme_config:: ${config_file} needs repos with path and branch" >&2
-		return 1
-	fi
 
 	local value
 	value=$(jq -r '.author // empty' "${config_file}")
@@ -146,3 +139,8 @@ load_tellme_config() {
 
 	return 0
 }
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+	echo "config.sh:: source this file from tell-me-about.sh; do not run it directly" >&2
+	exit 1
+fi

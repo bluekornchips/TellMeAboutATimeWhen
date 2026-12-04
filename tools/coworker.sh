@@ -27,20 +27,6 @@ resolve_mcp_config() {
 	return 1
 }
 
-# Validates jq is available
-#
-# Returns:
-# - 0 on success
-# - 1 on failure
-check_coworker_dependencies() {
-	if ! command -v jq >/dev/null 2>&1; then
-		echo "check_coworker_dependencies:: jq is required but is not installed" >&2
-		return 1
-	fi
-
-	return 0
-}
-
 # Checks that a Coworker MCP server is present in the config file
 #
 # Inputs:
@@ -66,6 +52,21 @@ check_coworker_mcp() {
 		echo "check_coworker_mcp:: Coworker MCP is not configured in ${mcp_config}" >&2
 		return 1
 	fi
+
+	return 0
+}
+
+# Runs Coworker dependency and MCP configuration checks
+#
+# Returns:
+# - 0 on success
+# - 1 on failure
+check_coworker() {
+	require_cmd jq check_coworker || return 1
+
+	local mcp_config
+	mcp_config=$(resolve_mcp_config) || return 1
+	check_coworker_mcp "${mcp_config}" || return 1
 
 	return 0
 }
@@ -117,18 +118,7 @@ write_meetings_stub() {
 	return 0
 }
 
-# Reports that this library must be sourced, not executed
-#
-# Returns:
-# - 1 always
-main() {
-	echo "coworker.sh:: source this file from tell-me-about.sh; do not run it directly" >&2
-	return 1
-}
-
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-	set -eo pipefail
-	umask 077
-	main "$@"
-	exit $?
+	echo "coworker.sh:: source this file from tell-me-about.sh; do not run it directly" >&2
+	exit 1
 fi

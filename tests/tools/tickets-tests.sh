@@ -3,6 +3,14 @@
 # Test suite for tools/lib/tickets.sh
 #
 
+# Resolve paths and initialize shared fixtures
+#
+# Side Effects:
+# - Exports GIT_ROOT, SCRIPT, and HELPER
+# - Sources HELPER and initializes shared fixtures
+#
+# Returns:
+# - 0 on success
 setup_file() {
 	# shellcheck disable=SC1090
 	source "$(git rev-parse --show-toplevel)/tests/helpers/bats-setup.sh"
@@ -14,6 +22,14 @@ setup_file() {
 	return 0
 }
 
+# Source libs and export REPO_PATH
+#
+# Side Effects:
+# - Sources HELPER and shared libs
+# - Exports REPO_PATH
+#
+# Returns:
+# - 0 on success
 setup() {
 	TEST_DIR="${BATS_TEST_TMPDIR:-$(mktemp -d)}"
 	export TEST_DIR
@@ -28,14 +44,24 @@ setup() {
 	return 0
 }
 
+# Returns stub ticket details for write_ticket_details tests
+#
+# Inputs:
+# - $1: ticket id
+#
+# Outputs:
+# - One Ticket line to stdout
+#
+# Returns:
+# - 0 on success
+# - 1 when ticket id is missing
 fake_fetch() {
 	local ticket_id="${1:-}"
 
-	if [[ -z "${ticket_id}" ]]; then
-		return 1
-	fi
+	[[ -z "${ticket_id}" ]] && return 1
 
 	echo "Ticket: ${ticket_id}"
+
 	return 0
 }
 
@@ -224,13 +250,13 @@ fake_fetch() {
 	local output_file="${TEST_DIR}/output/tickets.txt"
 	mkdir -p "$(dirname "${output_file}")"
 
-	run write_ticket_details "" "${output_file}" fake_fetch write_ticket_details
+	run write_ticket_details "" "${output_file}" fake_fetch
 	[[ "$status" -eq 1 ]]
 	echo "$output" | grep -q "commit or output file is not set"
 }
 
 @test "write_ticket_details:: fails when output file is not set" {
-	run write_ticket_details "abc123" "" fake_fetch write_ticket_details
+	run write_ticket_details "abc123" "" fake_fetch
 	[[ "$status" -eq 1 ]]
 	echo "$output" | grep -q "commit or output file is not set"
 }
@@ -246,7 +272,7 @@ fake_fetch() {
 	commit=$(git rev-parse HEAD)
 	local output_file="${TEST_DIR}/nonexistent/tickets.txt"
 
-	run write_ticket_details "${commit}" "${output_file}" fake_fetch write_ticket_details
+	run write_ticket_details "${commit}" "${output_file}" fake_fetch
 	[[ "$status" -eq 1 ]]
 	echo "$output" | grep -q "Commit directory does not exist"
 }
@@ -264,7 +290,7 @@ fake_fetch() {
 	local output_file="${TEST_DIR}/output/tickets.txt"
 	mkdir -p "$(dirname "${output_file}")"
 
-	run write_ticket_details "${commit}" "${output_file}" fake_fetch write_ticket_details
+	run write_ticket_details "${commit}" "${output_file}" fake_fetch
 	[[ "$status" -eq 0 ]]
 	[[ -f "${output_file}" ]]
 	grep -q "Ticket: PROJ-123" "${output_file}"
@@ -282,7 +308,7 @@ fake_fetch() {
 	local output_file="${TEST_DIR}/output/tickets.txt"
 	mkdir -p "$(dirname "${output_file}")"
 
-	run write_ticket_details "${commit}" "${output_file}" fake_fetch write_ticket_details
+	run write_ticket_details "${commit}" "${output_file}" fake_fetch
 	[[ "$status" -eq 0 ]]
 	[[ ! -f "${output_file}" ]]
 }
@@ -303,7 +329,7 @@ fake_fetch() {
 		return 2
 	}
 
-	run write_ticket_details "${commit}" "${output_file}" fake_fetch write_ticket_details
+	run write_ticket_details "${commit}" "${output_file}" fake_fetch
 	[[ "$status" -eq 0 ]]
 	[[ ! -f "${output_file}" ]]
 	! echo "$output" | grep -q "Failed to fetch"
@@ -326,7 +352,7 @@ fake_fetch() {
 		return 1
 	}
 
-	run write_ticket_details "${commit}" "${output_file}" fake_fetch write_ticket_details
+	run write_ticket_details "${commit}" "${output_file}" fake_fetch
 	[[ "$status" -eq 1 ]]
 	[[ ! -f "${output_file}" ]]
 	echo "$output" | grep -q "Failed to fetch: PROJ-123"

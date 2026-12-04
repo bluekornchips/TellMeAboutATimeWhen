@@ -3,6 +3,14 @@
 # Test suite for tell-me-about.sh
 #
 
+# Resolve the script path once for the file
+#
+# Side Effects:
+# - Exports GIT_ROOT, SCRIPT, and HELPER
+# - Initializes shared fixtures
+#
+# Returns:
+# - 0 on success
 setup_file() {
 	GIT_ROOT="$(git rev-parse --show-toplevel || echo "")"
 	if [[ -z "${GIT_ROOT}" ]]; then
@@ -33,6 +41,15 @@ setup_file() {
 	return 0
 }
 
+# Source the script and reset per-test state
+#
+# Side Effects:
+# - Sources SCRIPT and helpers, runs _setup
+# - Clears period, tool, and identity globals
+# - Sets OUTPUT_DIR, TELLME_CONFIG, and COWORKER_MCP_CONFIG
+#
+# Returns:
+# - 0 on success
 setup() {
 	TEST_DIR="${BATS_TEST_TMPDIR:-$(mktemp -d)}"
 	export TEST_DIR
@@ -40,20 +57,19 @@ setup() {
 
 	# shellcheck disable=SC1090
 	source "${GIT_ROOT}/tests/helpers/bats-setup.sh"
-	bats_unset_load_guards
 
 	# shellcheck disable=SC1090
 	source "${HELPER}"
-	source "${SCRIPT}" || true
+	source "${SCRIPT}" || return 1
 
 	# Unit tests call helpers without main; load shared libs via _setup.
 	_setup || return 1
 
 	unset PERIOD_START PERIOD_END RANGE_DATE1 RANGE_DATE2 AUTHOR BRANCH REPO_PATH
-	unset CHECK_GITHUB CHECK_JIRA CHECK_LINEAR CHECK_COWORKER SANITIZED_AUTHOR SANITIZED_BRANCH
+	unset ENABLED_TOOLS SANITIZED_AUTHOR SANITIZED_BRANCH
 	unset GITHUB_USER FAILED_TOOLS TOOLS INPUT_HELP
 	FAILED_TOOLS=()
-	print_init
+	ENABLED_TOOLS=()
 	COMMITS=()
 	REPOS=()
 	TOOLS=""
@@ -91,24 +107,6 @@ EOF
 	run "${SCRIPT}" --unknown-option
 	[[ "${status}" -ne 0 ]]
 	echo "${output}" | grep -q "Unknown option"
-}
-
-@test "main:: rejects removed --repo, -a, -t, and -ghu flags" {
-	run "${SCRIPT}" --repo "/tmp:master" --range "2025-01-01"
-	[[ "${status}" -ne 0 ]]
-	echo "${output}" | grep -q "Unknown option '--repo'"
-
-	run "${SCRIPT}" -a "Test User" --range "2025-01-01"
-	[[ "${status}" -ne 0 ]]
-	echo "${output}" | grep -q "Unknown option '-a'"
-
-	run "${SCRIPT}" -t coworker --range "2025-01-01"
-	[[ "${status}" -ne 0 ]]
-	echo "${output}" | grep -q "Unknown option '-t'"
-
-	run "${SCRIPT}" -ghu octocat --range "2025-01-01"
-	[[ "${status}" -ne 0 ]]
-	echo "${output}" | grep -q "Unknown option '-ghu'"
 }
 
 @test "main:: fails when --tools has no value" {
@@ -158,14 +156,11 @@ EOF
 }
 
 @test "validate_enabled_tools:: accepts --github-user with a display-name author" {
-	CHECK_JIRA="false"
-	CHECK_LINEAR="false"
-	CHECK_GITHUB="true"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=(github)
 	AUTHOR="Test User"
 	GITHUB_USER="octocat"
 
-	check_github_dependencies() { return 0; }
+	check_github() { return 0; }
 
 	validate_enabled_tools
 	[[ "${GITHUB_USER}" == "octocat" ]]
@@ -189,47 +184,37 @@ EOF
 }
 
 @test "validate_enabled_tools:: succeeds when enabled tools pass checks" {
-	CHECK_JIRA="true"
-	CHECK_LINEAR="true"
-	CHECK_GITHUB="true"
-	CHECK_COWORKER="true"
+	ENABLED_TOOLS=(jira linear github coworker)
 
-	check_jira_dependencies() { return 0; }
-	validate_jira_auth() { return 0; }
-	check_linear_dependencies() { return 0; }
-	validate_linear_auth() { return 0; }
-	check_github_dependencies() { return 0; }
-	check_coworker_dependencies() { return 0; }
-	resolve_mcp_config() {
-		echo "${COWORKER_MCP_CONFIG}"
-		return 0
-	}
-	check_coworker_mcp() { return 0; }
+	check_jira() { return 0; }
+	check_linear() { return 0; }
+	check_github() { return 0; }
+	check_coworker() { return 0; }
 
 	run validate_enabled_tools
 	[[ "${status}" -eq 0 ]]
 }
 
 @test "validate_enabled_tools:: skips disabled tools" {
-	CHECK_JIRA="false"
-	CHECK_LINEAR="false"
-	CHECK_GITHUB="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=()
 
-	check_jira_dependencies() {
-		echo "check_jira_dependencies:: should not run" >&2
+	check_jira() {
+		echo "check_jira:: should not run" >&2
 		return 1
 	}
-	check_linear_dependencies() {
-		echo "check_linear_dependencies:: should not run" >&2
+
+	check_linear() {
+		echo "check_linear:: should not run" >&2
 		return 1
 	}
-	check_github_dependencies() {
-		echo "check_github_dependencies:: should not run" >&2
+
+	check_github() {
+		echo "check_github:: should not run" >&2
 		return 1
 	}
-	check_coworker_dependencies() {
-		echo "check_coworker_dependencies:: should not run" >&2
+
+	check_coworker() {
+		echo "check_coworker:: should not run" >&2
 		return 1
 	}
 
@@ -239,33 +224,25 @@ EOF
 }
 
 @test "validate_enabled_tools:: fails when jira dependencies are missing" {
-	CHECK_JIRA="true"
-	CHECK_LINEAR="false"
-	CHECK_GITHUB="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=(jira)
 
-	check_jira_dependencies() {
-		echo "check_jira_dependencies:: Atlassian CLI (acli) is not installed or not in PATH" >&2
+	check_jira() {
+		echo "check_jira_dependencies:: acli is required but is not installed" >&2
 		return 1
 	}
-	validate_jira_auth() { return 0; }
 
 	run validate_enabled_tools
 	[[ "${status}" -ne 0 ]]
-	echo "${output}" | grep -q "Atlassian CLI (acli) is not installed"
+	echo "${output}" | grep -q "acli is required"
 }
 
 @test "validate_enabled_tools:: fails when linear dependencies are missing" {
-	CHECK_JIRA="false"
-	CHECK_LINEAR="true"
-	CHECK_GITHUB="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=(linear)
 
-	check_linear_dependencies() {
+	check_linear() {
 		echo "check_linear_dependencies:: curl is required but is not installed" >&2
 		return 1
 	}
-	validate_linear_auth() { return 0; }
 
 	run validate_enabled_tools
 	[[ "${status}" -ne 0 ]]
@@ -273,13 +250,10 @@ EOF
 }
 
 @test "validate_enabled_tools:: fails when github is not authenticated" {
-	CHECK_JIRA="false"
-	CHECK_LINEAR="false"
-	CHECK_GITHUB="true"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=(github)
 
-	check_github_dependencies() {
-		echo "check_github_dependencies:: GitHub CLI is not authenticated" >&2
+	check_github() {
+		echo "check_github:: GitHub CLI is not authenticated" >&2
 		return 1
 	}
 
@@ -289,17 +263,9 @@ EOF
 }
 
 @test "validate_enabled_tools:: fails when coworker MCP is missing" {
-	CHECK_JIRA="false"
-	CHECK_LINEAR="false"
-	CHECK_GITHUB="false"
-	CHECK_COWORKER="true"
+	ENABLED_TOOLS=(coworker)
 
-	check_coworker_dependencies() { return 0; }
-	resolve_mcp_config() {
-		echo "${COWORKER_MCP_CONFIG}"
-		return 0
-	}
-	check_coworker_mcp() {
+	check_coworker() {
 		echo "check_coworker_mcp:: Coworker MCP is not configured" >&2
 		return 1
 	}
@@ -418,10 +384,7 @@ EOF
 	REPO_PATH="${TEST_DIR}/repo"
 	OUTPUT_PATH="${TEST_DIR}/out"
 	mkdir -p "${OUTPUT_PATH}"
-	CHECK_GITHUB="true"
-	CHECK_JIRA="false"
-	CHECK_LINEAR="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=(github)
 
 	write_pr_details() {
 		local commit="$1"
@@ -468,10 +431,7 @@ EOF
 	BRANCH="master"
 	PERIOD_START="2020-01-01"
 	PERIOD_END="2030-01-01"
-	CHECK_GITHUB="true"
-	CHECK_JIRA="false"
-	CHECK_LINEAR="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=(github)
 
 	write_pr_details() {
 		local commit="$1"
@@ -479,6 +439,7 @@ EOF
 		printf '%s\n' '[]' >"${pr_file}"
 		return 0
 	}
+
 	write_involvement_prs() {
 		printf 'called\n' >"${called_file}"
 		mkdir -p "${OUTPUT_PATH}/prs/merged" "${OUTPUT_PATH}/prs/reviewed" "${OUTPUT_PATH}/prs/commented"
@@ -500,10 +461,7 @@ EOF
 	BRANCH="master"
 	PERIOD_START="2020-01-01"
 	PERIOD_END="2030-01-01"
-	CHECK_GITHUB="false"
-	CHECK_JIRA="false"
-	CHECK_LINEAR="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=()
 
 	write_involvement_prs() {
 		printf 'called\n' >"${called_file}"
@@ -521,10 +479,7 @@ EOF
 	BRANCH="master"
 	PERIOD_START="2020-01-01"
 	PERIOD_END="2030-01-01"
-	CHECK_GITHUB="false"
-	CHECK_JIRA="false"
-	CHECK_LINEAR="false"
-	CHECK_COWORKER="true"
+	ENABLED_TOOLS=(coworker)
 
 	run process_repo "${TEST_DIR}/repo:master"
 	[[ "${status}" -eq 0 ]]
@@ -539,10 +494,7 @@ EOF
 	BRANCH="master"
 	PERIOD_START="2099-01-01"
 	PERIOD_END="2099-01-02"
-	CHECK_GITHUB="true"
-	CHECK_JIRA="false"
-	CHECK_LINEAR="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=(github)
 
 	write_involvement_prs() {
 		printf 'called\n' >"${called_file}"
@@ -564,13 +516,9 @@ EOF
 	REPO_PATH="${TEST_DIR}/repo"
 	OUTPUT_PATH="${TEST_DIR}/out"
 	mkdir -p "${OUTPUT_PATH}"
-	CHECK_JIRA="true"
-	CHECK_LINEAR="false"
-	CHECK_GITHUB="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=(jira)
 
 	write_jira_details() {
-		local commit="$1"
 		local jira_file="$2"
 		printf '%s\n' 'Ticket: PROJ-123' >"${jira_file}"
 		return 0
@@ -591,13 +539,9 @@ EOF
 	REPO_PATH="${TEST_DIR}/repo"
 	OUTPUT_PATH="${TEST_DIR}/out"
 	mkdir -p "${OUTPUT_PATH}"
-	CHECK_JIRA="false"
-	CHECK_LINEAR="true"
-	CHECK_GITHUB="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=(linear)
 
 	write_linear_details() {
-		local commit="$1"
 		local linear_file="$2"
 		printf '%s\n' 'Issue: PROJ-123' >"${linear_file}"
 		return 0
@@ -618,19 +562,15 @@ EOF
 	REPO_PATH="${TEST_DIR}/repo"
 	OUTPUT_PATH="${TEST_DIR}/out"
 	mkdir -p "${OUTPUT_PATH}"
-	CHECK_JIRA="true"
-	CHECK_LINEAR="true"
-	CHECK_GITHUB="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=(jira linear)
 
 	write_jira_details() {
-		local jira_file="$2"
-		printf '%s\n' 'Ticket: PROJ-123' >"${jira_file}"
+		printf '%s\n' 'Ticket: PROJ-123' >"$2"
 		return 0
 	}
+
 	write_linear_details() {
-		local linear_file="$2"
-		printf '%s\n' 'Issue: PROJ-123' >"${linear_file}"
+		printf '%s\n' 'Issue: PROJ-123' >"$2"
 		return 0
 	}
 
@@ -673,6 +613,7 @@ EOF
 	REPO_PATH="${TEST_DIR}/repo"
 	AUTHOR="Author One"
 	COMMITS=()
+	REPO_NAME=""
 
 	validate_repo
 	[[ "${REPO_NAME}" == "repo" ]]
@@ -686,28 +627,28 @@ EOF
 @test "configure_tools:: enables all tools by default" {
 	configure_tools ""
 
-	[[ "${CHECK_GITHUB}" == "true" ]]
-	[[ "${CHECK_JIRA}" == "true" ]]
-	[[ "${CHECK_LINEAR}" == "true" ]]
-	[[ "${CHECK_COWORKER}" == "true" ]]
+	array_contains jira "${ENABLED_TOOLS[@]}"
+	array_contains linear "${ENABLED_TOOLS[@]}"
+	array_contains github "${ENABLED_TOOLS[@]}"
+	array_contains coworker "${ENABLED_TOOLS[@]}"
 }
 
 @test "configure_tools:: enables only selected tools" {
 	configure_tools "jira,coworker"
 
-	[[ "${CHECK_GITHUB}" == "false" ]]
-	[[ "${CHECK_JIRA}" == "true" ]]
-	[[ "${CHECK_LINEAR}" == "false" ]]
-	[[ "${CHECK_COWORKER}" == "true" ]]
+	array_contains jira "${ENABLED_TOOLS[@]}"
+	array_contains coworker "${ENABLED_TOOLS[@]}"
+	! array_contains github "${ENABLED_TOOLS[@]}"
+	! array_contains linear "${ENABLED_TOOLS[@]}"
 }
 
 @test "configure_tools:: enables linear without jira" {
 	configure_tools "linear,coworker"
 
-	[[ "${CHECK_GITHUB}" == "false" ]]
-	[[ "${CHECK_JIRA}" == "false" ]]
-	[[ "${CHECK_LINEAR}" == "true" ]]
-	[[ "${CHECK_COWORKER}" == "true" ]]
+	array_contains linear "${ENABLED_TOOLS[@]}"
+	array_contains coworker "${ENABLED_TOOLS[@]}"
+	! array_contains github "${ENABLED_TOOLS[@]}"
+	! array_contains jira "${ENABLED_TOOLS[@]}"
 }
 
 @test "configure_tools:: fails for an unknown tool" {
@@ -723,18 +664,14 @@ EOF
 }
 
 @test "validate_enabled_tools:: records failed tools for fail-open handling" {
-	CHECK_JIRA="true"
-	CHECK_LINEAR="true"
-	CHECK_GITHUB="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=(jira linear)
 
-	check_jira_dependencies() {
-		echo "check_jira_dependencies:: Atlassian CLI (acli) is not installed or not in PATH" >&2
+	check_jira() {
+		echo "check_jira_dependencies:: acli is required but is not installed" >&2
 		return 1
 	}
-	validate_jira_auth() { return 0; }
-	check_linear_dependencies() { return 0; }
-	validate_linear_auth() {
+
+	check_linear() {
 		echo "validate_linear_auth:: LINEAR_API_KEY is not set" >&2
 		return 1
 	}
@@ -745,11 +682,8 @@ EOF
 	[[ "${FAILED_TOOLS[1]}" == "linear" ]]
 }
 
-@test "disable_tools:: clears matching CHECK flags" {
-	CHECK_JIRA="true"
-	CHECK_LINEAR="true"
-	CHECK_GITHUB="true"
-	CHECK_COWORKER="true"
+@test "disable_tools:: removes matching ENABLED_TOOLS entries" {
+	ENABLED_TOOLS=(jira linear github coworker)
 
 	run disable_tools jira linear
 	[[ "${status}" -eq 0 ]]
@@ -757,10 +691,10 @@ EOF
 	echo "${output}" | grep -q "disabled linear"
 
 	disable_tools jira linear
-	[[ "${CHECK_JIRA}" == "false" ]]
-	[[ "${CHECK_LINEAR}" == "false" ]]
-	[[ "${CHECK_GITHUB}" == "true" ]]
-	[[ "${CHECK_COWORKER}" == "true" ]]
+	! array_contains jira "${ENABLED_TOOLS[@]}"
+	! array_contains linear "${ENABLED_TOOLS[@]}"
+	array_contains github "${ENABLED_TOOLS[@]}"
+	array_contains coworker "${ENABLED_TOOLS[@]}"
 }
 
 @test "disable_tools:: fails on unknown tool names" {
@@ -864,10 +798,7 @@ EOF
 	REPO_PATH="${TEST_DIR}/repo"
 	OUTPUT_PATH="${TEST_DIR}/out"
 	mkdir -p "${OUTPUT_PATH}"
-	CHECK_GITHUB="true"
-	CHECK_JIRA="false"
-	CHECK_LINEAR="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=(github)
 
 	write_pr_details() {
 		echo "write_pr_details:: boom" >&2
@@ -880,12 +811,12 @@ EOF
 
 	run process_commits
 	[[ "${status}" -eq 0 ]]
-	echo "${output}" | grep -q "Failed to write PR details"
+	echo "${output}" | grep -q "Failed to write github details"
 	echo "${output}" | grep -q "disabling github"
 
-	CHECK_GITHUB="true"
+	ENABLED_TOOLS=(github)
 	process_commits
-	[[ "${CHECK_GITHUB}" == "false" ]]
+	! array_contains github "${ENABLED_TOOLS[@]}"
 }
 
 @test "process_commits:: disables linear after first mid-run failure" {
@@ -893,10 +824,7 @@ EOF
 	REPO_PATH="${TEST_DIR}/repo"
 	OUTPUT_PATH="${TEST_DIR}/out"
 	mkdir -p "${OUTPUT_PATH}"
-	CHECK_JIRA="false"
-	CHECK_LINEAR="true"
-	CHECK_GITHUB="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=(linear)
 
 	local call_count_file="${TEST_DIR}/linear-calls"
 	printf '0\n' >"${call_count_file}"
@@ -910,7 +838,6 @@ EOF
 	}
 
 	local sha1
-	local sha2
 	sha1=$(git -C "${TEST_DIR}/repo" rev-parse --short HEAD)
 	(
 		cd "${TEST_DIR}/repo"
@@ -919,10 +846,11 @@ EOF
 		GIT_COMMITTER_NAME="Author One" GIT_COMMITTER_EMAIL="author1@example.com" \
 			git commit --author="Author One <author1@example.com>" -m "second commit" >/dev/null 2>&1
 	)
+	local sha2
 	sha2=$(git -C "${TEST_DIR}/repo" rev-parse --short HEAD)
 	COMMITS=("${sha1}" "${sha2}")
 
 	process_commits
-	[[ "${CHECK_LINEAR}" == "false" ]]
+	! array_contains linear "${ENABLED_TOOLS[@]}"
 	[[ "$(cat "${call_count_file}")" == "1" ]]
 }

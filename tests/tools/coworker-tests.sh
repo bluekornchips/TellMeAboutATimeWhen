@@ -3,6 +3,13 @@
 # Test suite for tools/coworker.sh
 #
 
+# Resolve script paths for the suite
+#
+# Side Effects:
+# - Exports GIT_ROOT, SCRIPT, and HELPER
+#
+# Returns:
+# - 0 on success
 setup_file() {
 	# shellcheck disable=SC1090
 	source "$(git rev-parse --show-toplevel)/tests/helpers/bats-setup.sh"
@@ -11,6 +18,14 @@ setup_file() {
 	return 0
 }
 
+# Source libs and install a coworker MCP config
+#
+# Side Effects:
+# - Writes COWORKER_MCP_CONFIG
+# - Sources shared libs and SCRIPT
+#
+# Returns:
+# - 0 on success
 setup() {
 	TEST_DIR="${BATS_TEST_TMPDIR:-$(mktemp -d)}"
 	export TEST_DIR
@@ -33,15 +48,18 @@ JSON
 	return 0
 }
 
-@test "check_coworker_dependencies:: fails when jq is not installed" {
+@test "check_coworker:: succeeds when dependencies and MCP are available" {
+	run check_coworker
+	[[ "$status" -eq 0 ]]
+}
+
+@test "check_coworker:: fails when jq is not installed" {
 	command() {
-		if [[ "$1" == "-v" && "$2" == "jq" ]]; then
-			return 1
-		fi
-		command "$@"
+		[[ "$1" == "-v" && "$2" == "jq" ]] && return 1
+		builtin command "$@"
 	}
 
-	run check_coworker_dependencies
+	run check_coworker
 	[[ "$status" -eq 1 ]]
 	echo "$output" | grep -q "jq is required"
 

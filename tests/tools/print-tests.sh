@@ -3,6 +3,13 @@
 # Test suite for tools/lib/print.sh, summary card helpers only.
 #
 
+# Resolve the print.sh path once for the file
+#
+# Side Effects:
+# - Exports GIT_ROOT and SCRIPT
+#
+# Returns:
+# - 0 on success
 setup_file() {
 	GIT_ROOT="$(git rev-parse --show-toplevel || echo "")"
 	SCRIPT="${GIT_ROOT}/tools/lib/print.sh"
@@ -17,21 +24,24 @@ setup_file() {
 	return 0
 }
 
+# Source print.sh for one test
+#
+# Side Effects:
+# - Sources SCRIPT
+#
+# Returns:
+# - 0 on success
 setup() {
-	unset COLOR_RESET COLOR_COMMIT
-	unset -f print_init print_section print_field print_paths 2>/dev/null || true
-
 	# shellcheck disable=SC1090
 	source "${SCRIPT}"
-	print_init
 
 	return 0
 }
 
 @test "print_section:: and field write ASCII summary to stdout" {
 	local stdout_file
-	local stderr_file
 	stdout_file="$(mktemp)"
+	local stderr_file
 	stderr_file="$(mktemp)"
 	COLUMNS=40
 	export COLUMNS

@@ -3,28 +3,34 @@
 # Test suite for tools/linear.sh
 #
 
+# Resolve script paths for the suite
+#
+# Side Effects:
+# - Exports GIT_ROOT, SCRIPT, and HELPER
+#
+# Returns:
+# - 0 on success
 setup_file() {
 	# shellcheck disable=SC1090
 	source "$(git rev-parse --show-toplevel)/tests/helpers/bats-setup.sh"
 	bats_resolve_paths "tools/linear.sh" || return 1
-	if [[ ! -f "${HELPER}" ]]; then
-		echo "setup:: Helper not found: ${HELPER}" >&2
-		return 1
-	fi
-
-	# shellcheck disable=SC1090
-	source "${HELPER}"
-	init_shared_fixtures || return 1
 
 	return 0
 }
 
+# Source libs and install the default Linear mock
+#
+# Side Effects:
+# - Sources shared libs and SCRIPT
+# - Exports REPO_PATH and LINEAR_API_KEY
+# - Installs mock_linear_success
+#
+# Returns:
+# - 0 on success
 setup() {
 	TEST_DIR="${BATS_TEST_TMPDIR:-$(mktemp -d)}"
 	export TEST_DIR
 	cd "${GIT_ROOT}" || return 1
-	# shellcheck disable=SC1090
-	source "${HELPER}"
 	# shellcheck disable=SC1090
 	source "${GIT_ROOT}/tests/helpers/bats-setup.sh"
 	bats_source_libs "${SCRIPT}"
@@ -36,6 +42,16 @@ setup() {
 	return 0
 }
 
+# Builds a GraphQL issue payload for the given issue id
+#
+# Inputs:
+# - $1: issue id, defaults to PROJ-123
+#
+# Outputs:
+# - Issue JSON to stdout
+#
+# Returns:
+# - 0 on success
 issue_json() {
 	local issue_id="${1:-PROJ-123}"
 
@@ -65,8 +81,17 @@ issue_json() {
 			}
 		}
 	}'
+
+	return 0
 }
 
+# Installs a GraphQL stub that returns viewer and issue payloads
+#
+# Side Effects:
+# - Defines linear_graphql_request in the current shell
+#
+# Returns:
+# - 0 always
 # shellcheck disable=SC2329
 mock_linear_success() {
 	linear_graphql_request() {
@@ -84,23 +109,39 @@ mock_linear_success() {
 
 		local issue_id
 		issue_id=$(echo "${variables_json}" | jq -r '.id // empty')
-		if [[ -z "${issue_id}" ]]; then
-			return 1
-		fi
+		[[ -z "${issue_id}" ]] && return 1
 
 		issue_json "${issue_id}"
 		return 0
 	}
+
+	return 0
 }
 
+# Installs a GraphQL stub that returns an auth error payload
+#
+# Side Effects:
+# - Defines linear_graphql_request in the current shell
+#
+# Returns:
+# - 0 always
 # shellcheck disable=SC2329
 mock_linear_auth_failure() {
 	linear_graphql_request() {
 		echo '{"errors":[{"message":"Authentication required"}]}'
 		return 0
 	}
+
+	return 0
 }
 
+# Installs a GraphQL stub that returns a null issue
+#
+# Side Effects:
+# - Defines linear_graphql_request in the current shell
+#
+# Returns:
+# - 0 always
 # shellcheck disable=SC2329
 mock_linear_issue_failure() {
 	linear_graphql_request() {
@@ -114,8 +155,17 @@ mock_linear_issue_failure() {
 		echo '{"data":{"issue":null}}'
 		return 0
 	}
+
+	return 0
 }
 
+# Installs a GraphQL stub that returns an issue with no comments
+#
+# Side Effects:
+# - Defines linear_graphql_request in the current shell
+#
+# Returns:
+# - 0 always
 # shellcheck disable=SC2329
 mock_linear_empty_comments() {
 	linear_graphql_request() {
@@ -148,14 +198,13 @@ mock_linear_empty_comments() {
 		}'
 		return 0
 	}
+
+	return 0
 }
 
-# check_linear_dependencies
 @test "check_linear_dependencies:: fails when curl is not installed" {
 	command() {
-		if [[ "$1" == "-v" && "$2" == "curl" ]]; then
-			return 1
-		fi
+		[[ "$1" == "-v" && "$2" == "curl" ]] && return 1
 		builtin command "$@"
 	}
 
@@ -168,9 +217,7 @@ mock_linear_empty_comments() {
 
 @test "check_linear_dependencies:: fails when jq is not installed" {
 	command() {
-		if [[ "$1" == "-v" && "$2" == "jq" ]]; then
-			return 1
-		fi
+		[[ "$1" == "-v" && "$2" == "jq" ]] && return 1
 		builtin command "$@"
 	}
 
@@ -186,7 +233,6 @@ mock_linear_empty_comments() {
 	[[ "$status" -eq 0 ]]
 }
 
-# get_issue_details_for_id
 @test "get_issue_details_for_id:: fails when issue_id is not set" {
 	run get_issue_details_for_id ""
 	[[ "$status" -eq 1 ]]
@@ -215,6 +261,7 @@ mock_linear_empty_comments() {
 		echo "linear_graphql_request:: GraphQL request failed" >&2
 		return 1
 	}
+
 	run get_issue_details_for_id "PROJ-123"
 	[[ "$status" -eq 1 ]]
 	echo "$output" | grep -q "Failed to retrieve issue details"
@@ -230,109 +277,6 @@ mock_linear_empty_comments() {
 	echo "$output" | grep -q "(none)"
 }
 
-# write_linear_details
-@test "write_linear_details:: fails when commit is not set" {
-	local linear_file="${TEST_DIR}/output/linear.txt"
-	mkdir -p "$(dirname "${linear_file}")"
-
-	run write_linear_details "" "${linear_file}"
-	[[ "$status" -eq 1 ]]
-	echo "$output" | grep -q "commit or linear_file is not set"
-}
-
-@test "write_linear_details:: fails when linear_file is not set" {
-	local test_repo="${TEST_DIR}/test_repo"
-	create_worktree_repo "${test_repo}"
-	echo "test" >file.txt
-	git add file.txt
-	git commit -m "PROJ-123: Test" >/dev/null 2>&1
-
-	local commit
-	commit=$(git rev-parse HEAD)
-
-	run write_linear_details "${commit}" ""
-	[[ "$status" -eq 1 ]]
-	echo "$output" | grep -q "commit or linear_file is not set"
-}
-
-@test "write_linear_details:: fails when commit directory does not exist" {
-	local test_repo="${TEST_DIR}/test_repo"
-	create_worktree_repo "${test_repo}"
-	echo "test" >file.txt
-	git add file.txt
-	git commit -m "PROJ-123: Test" >/dev/null 2>&1
-
-	local commit
-	commit=$(git rev-parse HEAD)
-	local linear_file="${TEST_DIR}/nonexistent/linear.txt"
-
-	run write_linear_details "${commit}" "${linear_file}"
-	[[ "$status" -eq 1 ]]
-	echo "$output" | grep -q "Commit directory does not exist"
-}
-
-@test "write_linear_details:: writes issue details to file" {
-	local test_repo="${TEST_DIR}/test_repo"
-	create_worktree_repo "${test_repo}"
-	echo "test" >file.txt
-	git add file.txt
-	git commit -m "PROJ-123: Test ticket" >/dev/null 2>&1
-
-	local commit
-	commit=$(git rev-parse HEAD)
-	REPO_PATH=""
-	local linear_file="${TEST_DIR}/output/linear.txt"
-	mkdir -p "$(dirname "${linear_file}")"
-
-	run write_linear_details "${commit}" "${linear_file}"
-	[[ "$status" -eq 0 ]]
-	[[ -f "${linear_file}" ]]
-	grep -q "Issue: PROJ-123" "${linear_file}"
-}
-
-@test "write_linear_details:: uses REPO_PATH when set" {
-	local test_repo1="${TEST_DIR}/repo1"
-	local test_repo2="${TEST_DIR}/repo2"
-	create_worktree_repo "${test_repo1}"
-	echo "test" >file.txt
-	git add file.txt
-	git commit -m "PROJ-111: First repo" >/dev/null 2>&1
-	create_worktree_repo "${test_repo2}"
-	echo "test" >file.txt
-	git add file.txt
-	git commit -m "PROJ-222: Second repo" >/dev/null 2>&1
-
-	local commit
-	commit=$(git -C "${test_repo2}" rev-parse HEAD)
-	REPO_PATH="${test_repo2}"
-	local linear_file="${TEST_DIR}/output/linear.txt"
-	mkdir -p "$(dirname "${linear_file}")"
-
-	run write_linear_details "${commit}" "${linear_file}"
-	[[ "$status" -eq 0 ]]
-	[[ -f "${linear_file}" ]]
-	grep -q "Issue: PROJ-222" "${linear_file}"
-	! grep -q "PROJ-111" "${linear_file}"
-}
-
-@test "write_linear_details:: returns success when no issues found" {
-	local test_repo="${TEST_DIR}/test_repo"
-	create_worktree_repo "${test_repo}"
-	echo "test" >file.txt
-	git add file.txt
-	git commit -m "No issue here" >/dev/null 2>&1
-
-	local commit
-	commit=$(git rev-parse HEAD)
-	local linear_file="${TEST_DIR}/output/linear.txt"
-	mkdir -p "$(dirname "${linear_file}")"
-
-	run write_linear_details "${commit}" "${linear_file}"
-	[[ "$status" -eq 0 ]]
-	[[ ! -f "${linear_file}" ]]
-}
-
-# validate_linear_auth
 @test "validate_linear_auth:: succeeds when the viewer query returns an id" {
 	run validate_linear_auth
 	[[ "$status" -eq 0 ]]

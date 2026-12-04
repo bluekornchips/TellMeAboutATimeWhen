@@ -62,7 +62,6 @@ linear_graphql_request() {
 		return 1
 	fi
 
-	# Bash parses ${2:-{}} as ${2:-{ plus a leftover }, so an explicit {} argument becomes {}}.
 	if [[ -z "${variables_json}" ]]; then
 		variables_json="{}"
 	fi
@@ -79,8 +78,7 @@ linear_graphql_request() {
 		return 1
 	fi
 
-	local graphql_url
-	graphql_url="${LINEAR_GRAPHQL_URL:-${LINEAR_GRAPHQL_DEFAULT_URL}}"
+	local graphql_url="${LINEAR_GRAPHQL_URL:-${LINEAR_GRAPHQL_DEFAULT_URL}}"
 
 	local response
 	if ! response=$(curl -sS \
@@ -108,6 +106,18 @@ linear_graphql_request() {
 	return 0
 }
 
+# Runs Linear dependency and authentication checks
+#
+# Returns:
+# - 0 on success
+# - 1 on failure
+check_linear() {
+	check_linear_dependencies || return 1
+	validate_linear_auth || return 1
+
+	return 0
+}
+
 # Validates Linear API authentication via the viewer query
 #
 # Returns:
@@ -124,17 +134,11 @@ EOF
 	fi
 
 	local response
-	if ! response=$(linear_graphql_request "${LINEAR_VIEWER_QUERY}" '{}'); then
-		cat <<EOF >&2
-validate_linear_auth:: Linear GraphQL authentication failed
-validate_linear_auth:: Create a personal API key at https://linear.app/settings/account/security
-validate_linear_auth:: Then export LINEAR_API_KEY
-EOF
-		return 1
+	local viewer_id=""
+	if response=$(linear_graphql_request "${LINEAR_VIEWER_QUERY}" '{}'); then
+		viewer_id=$(echo "${response}" | jq -r '.data.viewer.id // empty')
 	fi
 
-	local viewer_id
-	viewer_id=$(echo "${response}" | jq -r '.data.viewer.id // empty')
 	if [[ -z "${viewer_id}" ]]; then
 		cat <<EOF >&2
 validate_linear_auth:: Linear GraphQL authentication failed
@@ -234,55 +238,34 @@ get_issue_details_for_id() {
 	fi
 
 	local identifier
-	identifier=$(echo "${response}" | jq -r '.data.issue.identifier // empty')
-	if [[ -z "${identifier}" ]]; then
-		return 2
+	if ! identifier=$(echo "${response}" | jq -r '.data.issue.identifier // empty'); then
+		echo "get_issue_details_for_id:: Failed to parse issue identifier for: ${issue_id}" >&2
+		return 1
 	fi
+
+	[[ -z "${identifier}" ]] && return 2
 
 	format_issue_details "${response}" || return 1
 
 	return 0
 }
 
-# Writes Linear issue details for a commit to a single file
+# Writes Linear issue details for IDs found in a commit message
 #
 # Inputs:
 # - $1: commit hash
 # - $2: output file
 #
-# Side Effects:
-# - Writes issue details to the output file when issues are found
-# - Does not create an empty file when no issues are found
-#
 # Returns:
 # - 0 on success
 # - 1 on failure
 write_linear_details() {
-	local commit="${1:-}"
-	local linear_file="${2:-}"
-
-	if [[ -z "${commit}" || -z "${linear_file}" ]]; then
-		echo "write_linear_details:: commit or linear_file is not set" >&2
-		return 1
-	fi
-
-	write_ticket_details "${commit}" "${linear_file}" get_issue_details_for_id write_linear_details || return 1
+	write_ticket_details "${1:-}" "${2:-}" get_issue_details_for_id || return $?
 
 	return 0
 }
 
-# Reports that this library must be sourced, not executed
-#
-# Returns:
-# - 1 always
-main() {
-	echo "linear.sh:: source this file from tell-me-about.sh; do not run it directly" >&2
-	return 1
-}
-
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-	set -eo pipefail
-	umask 077
-	main "$@"
-	exit $?
+	echo "linear.sh:: source this file from tell-me-about.sh; do not run it directly" >&2
+	exit 1
 fi

@@ -6,8 +6,7 @@
 # - SHARED_SEED_REPO: minimal repo with a seed commit on master
 # - SHARED_ANALYZER_REPO: multi-author analyzer fixture
 #
-# create_worktree_repo and create_analyzer_repo clone those shared templates
-# when set, otherwise they build a fresh repo for backward compatibility.
+# create_worktree_repo and create_analyzer_repo require those shared templates.
 #
 
 # Refuses paths outside allowed temp directories
@@ -110,9 +109,7 @@ create_seed_repo() {
 	return 0
 }
 
-# Creates a git repo at repo_dir with a seed commit
-#
-# When SHARED_SEED_REPO is set, clones that template instead of rebuilding.
+# Creates a git repo at repo_dir by cloning SHARED_SEED_REPO
 #
 # Inputs:
 # - $1: repo_dir
@@ -123,12 +120,12 @@ create_seed_repo() {
 create_worktree_repo() {
 	local repo_dir="$1"
 
-	if [[ -n "${SHARED_SEED_REPO:-}" && -d "${SHARED_SEED_REPO}" ]]; then
-		clone_fixture_repo "${SHARED_SEED_REPO}" "${repo_dir}" || return 1
-		return 0
+	if [[ -z "${SHARED_SEED_REPO:-}" || ! -d "${SHARED_SEED_REPO}" ]]; then
+		echo "create_worktree_repo:: SHARED_SEED_REPO is required; call init_shared_fixtures first" >&2
+		return 1
 	fi
 
-	create_seed_repo "${repo_dir}" || return 1
+	clone_fixture_repo "${SHARED_SEED_REPO}" "${repo_dir}" || return 1
 
 	return 0
 }
@@ -180,8 +177,6 @@ build_analyzer_repo() {
 
 # Creates a fixture repo with multiple authors and a test-branch
 #
-# When SHARED_ANALYZER_REPO is set, clones that template instead of rebuilding.
-#
 # Inputs:
 # - $1: repo_dir
 #
@@ -191,12 +186,12 @@ build_analyzer_repo() {
 create_analyzer_repo() {
 	local repo_dir="$1"
 
-	if [[ -n "${SHARED_ANALYZER_REPO:-}" && -d "${SHARED_ANALYZER_REPO}" ]]; then
-		clone_fixture_repo "${SHARED_ANALYZER_REPO}" "${repo_dir}" || return 1
-		return 0
+	if [[ -z "${SHARED_ANALYZER_REPO:-}" || ! -d "${SHARED_ANALYZER_REPO}" ]]; then
+		echo "create_analyzer_repo:: SHARED_ANALYZER_REPO is required; call init_shared_fixtures first" >&2
+		return 1
 	fi
 
-	build_analyzer_repo "${repo_dir}" || return 1
+	clone_fixture_repo "${SHARED_ANALYZER_REPO}" "${repo_dir}" || return 1
 
 	return 0
 }
@@ -218,13 +213,11 @@ write_tellme_config() {
 
 	local repos_json="[]"
 	local spec
-	local path
-	local branch
 	for spec in "$@"; do
-		path="${spec%:*}"
-		branch="${spec##*:}"
+		local path="${spec%:*}"
+		local branch="${spec##*:}"
 		repos_json=$(jq -c --arg path "${path}" --arg branch "${branch}" \
-			'. + [{path: $path, branch: $branch}]' <<<"${repos_json}")
+			'. + [{path: $path, branch: $branch}]' <<<"${repos_json}") || return 1
 	done
 
 	TELLME_CONFIG="${TEST_DIR}/tell-me-about.json"
@@ -232,7 +225,7 @@ write_tellme_config() {
 	jq -n \
 		--arg author "${author}" \
 		--argjson repos "${repos_json}" \
-		'{author: $author, repos: $repos}' >"${TELLME_CONFIG}"
+		'{author: $author, repos: $repos}' >"${TELLME_CONFIG}" || return 1
 
 	return 0
 }
@@ -267,3 +260,8 @@ init_shared_fixtures() {
 
 	return 0
 }
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+	echo "repo.sh:: source this file from Bats tests; do not run it directly" >&2
+	exit 1
+fi

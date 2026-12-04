@@ -69,6 +69,7 @@ process_input() {
 				echo "process_input:: --github-user requires a GitHub username" >&2
 				return 1
 			fi
+
 			GITHUB_USER="$2"
 			shift 2
 			;;
@@ -77,10 +78,12 @@ process_input() {
 				echo "process_input:: --range option can only be used once" >&2
 				return 1
 			fi
+
 			if [[ -z "${2:-}" || "$2" == -* ]]; then
 				echo "process_input:: --range requires a date" >&2
 				return 1
 			fi
+
 			RANGE_DATE1="$2"
 			shift 2
 			if [[ $# -gt 0 && "$1" != -* ]]; then
@@ -93,6 +96,7 @@ process_input() {
 				echo "process_input:: --tools requires jira,linear,github,coworker" >&2
 				return 1
 			fi
+
 			TOOLS="$2"
 			shift 2
 			;;
@@ -117,42 +121,25 @@ process_input() {
 	return 0
 }
 
-# Sets one CHECK_* tool flag
+# Returns whether a tool name is known
 #
 # Inputs:
-# - $1: tool name from jira, linear, github, coworker
-# - $2: true or false
-#
-# Side Effects:
-# - Sets the matching CHECK_* flag
+# - $1: tool name
 #
 # Returns:
-# - 0 on success
-# - 1 when the tool name is unknown
-set_tool_enabled() {
+# - 0 when the tool is jira, linear, github, or coworker
+# - 1 otherwise
+is_known_tool() {
 	local tool="${1:-}"
-	local enabled="${2:-}"
 
 	case "${tool}" in
-	jira)
-		CHECK_JIRA="${enabled}"
-		;;
-	linear)
-		CHECK_LINEAR="${enabled}"
-		;;
-	github)
-		CHECK_GITHUB="${enabled}"
-		;;
-	coworker)
-		CHECK_COWORKER="${enabled}"
+	jira | linear | github | coworker)
+		return 0
 		;;
 	*)
-		echo "set_tool_enabled:: Unknown tool '${tool}'" >&2
 		return 1
 		;;
 	esac
-
-	return 0
 }
 
 # Configures which external tools are enabled
@@ -161,7 +148,7 @@ set_tool_enabled() {
 # - $1: comma-separated tool names, empty enables all tools
 #
 # Side Effects:
-# - Sets CHECK_GITHUB, CHECK_JIRA, CHECK_LINEAR, and CHECK_COWORKER
+# - Sets ENABLED_TOOLS
 #
 # Returns:
 # - 0 on success
@@ -169,10 +156,7 @@ set_tool_enabled() {
 configure_tools() {
 	local tools="${1:-jira,linear,github,coworker}"
 
-	CHECK_GITHUB="false"
-	CHECK_JIRA="false"
-	CHECK_LINEAR="false"
-	CHECK_COWORKER="false"
+	ENABLED_TOOLS=()
 
 	if [[ "${tools}" == ,* || "${tools}" == *, || "${tools}" == *,,* ]]; then
 		echo "configure_tools:: Invalid tool list '${tools}'" >&2
@@ -180,15 +164,18 @@ configure_tools() {
 		return 1
 	fi
 
-	local tools_array
+	local tools_array=()
 	IFS=',' read -r -a tools_array <<<"${tools}"
+
 	local tool
 	for tool in "${tools_array[@]}"; do
-		if ! set_tool_enabled "${tool}" "true"; then
+		if ! is_known_tool "${tool}"; then
 			echo "configure_tools:: Unknown tool '${tool}'" >&2
 			echo "configure_tools:: Allowed tools: jira,linear,github,coworker" >&2
 			return 1
 		fi
+
+		ENABLED_TOOLS+=("${tool}")
 	done
 
 	return 0
@@ -206,40 +193,14 @@ configure_tools() {
 validate_enabled_tools() {
 	FAILED_TOOLS=()
 
-	if [[ "${CHECK_JIRA}" == "true" ]]; then
-		if ! check_jira_dependencies || ! validate_jira_auth; then
-			FAILED_TOOLS+=("jira")
+	local tool
+	for tool in "${ENABLED_TOOLS[@]}"; do
+		if ! "check_${tool}"; then
+			FAILED_TOOLS+=("${tool}")
 		fi
-	fi
+	done
 
-	if [[ "${CHECK_LINEAR}" == "true" ]]; then
-		if ! check_linear_dependencies || ! validate_linear_auth; then
-			FAILED_TOOLS+=("linear")
-		fi
-	fi
-
-	if [[ "${CHECK_GITHUB}" == "true" ]]; then
-		if ! check_github_dependencies; then
-			FAILED_TOOLS+=("github")
-		fi
-	fi
-
-	if [[ "${CHECK_COWORKER}" == "true" ]]; then
-		if ! check_coworker_dependencies; then
-			FAILED_TOOLS+=("coworker")
-		else
-			local mcp_config
-			if ! mcp_config=$(resolve_mcp_config); then
-				FAILED_TOOLS+=("coworker")
-			elif ! check_coworker_mcp "${mcp_config}"; then
-				FAILED_TOOLS+=("coworker")
-			fi
-		fi
-	fi
-
-	if [[ "${#FAILED_TOOLS[@]}" -ne 0 ]]; then
-		return 1
-	fi
+	[[ "${#FAILED_TOOLS[@]}" -ne 0 ]] && return 1
 
 	return 0
 }
@@ -250,7 +211,7 @@ validate_enabled_tools() {
 # - $@: tool names from jira, linear, github, coworker
 #
 # Side Effects:
-# - Sets matching CHECK_* flags to false
+# - Removes matching names from ENABLED_TOOLS
 # - Writes disable notices to stderr
 #
 # Returns:
@@ -259,10 +220,22 @@ validate_enabled_tools() {
 disable_tools() {
 	local tool
 	for tool in "$@"; do
-		set_tool_enabled "${tool}" "false" || {
+		if ! is_known_tool "${tool}"; then
 			echo "disable_tools:: Unknown tool '${tool}'" >&2
 			return 1
-		}
+		fi
+
+		local kept=()
+		local enabled
+		for enabled in "${ENABLED_TOOLS[@]}"; do
+			if [[ "${enabled}" == "${tool}" ]]; then
+				continue
+			fi
+
+			kept+=("${enabled}")
+		done
+
+		ENABLED_TOOLS=("${kept[@]}")
 		echo "disable_tools:: disabled ${tool}" >&2
 	done
 
@@ -291,9 +264,7 @@ skip_tool_on_failure() {
 		return 1
 	fi
 
-	if "$@"; then
-		return 0
-	fi
+	"$@" && return 0
 
 	echo "skip_tool_on_failure:: disabling ${tool}" >&2
 	disable_tools "${tool}"
@@ -344,11 +315,11 @@ EOF
 	y | Y | yes | YES)
 		return 0
 		;;
-	*)
-		echo "confirm_proceed_without_tools:: aborted" >&2
-		return 1
-		;;
 	esac
+
+	echo "confirm_proceed_without_tools:: aborted" >&2
+
+	return 1
 }
 
 # Sets AUTHOR from git global config when missing
@@ -401,12 +372,14 @@ validate_repo() {
 		echo "validate_repo:: Failed to get repository name" >&2
 		return 1
 	fi
+
 	REPO_NAME=$(basename "${toplevel}")
 
 	local author_output
 	if ! author_output=$(git_cmd log --regexp-ignore-case --author="${AUTHOR}" --max-count=1 --oneline 2>/dev/null); then
 		author_output=""
 	fi
+
 	if [[ -z "${author_output}" ]]; then
 		echo "validate_repo:: Author '${AUTHOR}' not found in the commit history" >&2
 		return 1
@@ -419,11 +392,9 @@ validate_repo() {
 #
 # Inputs:
 # - $1: destination variable name for the artifact path
-# - $2: enabled flag, true or false
+# - $2: tool name for enablement and skip_tool_on_failure
 # - $3: commit hash
 # - $4: output file
-# - $5: write function name
-# - $6: tool name for skip_tool_on_failure
 #
 # Side Effects:
 # - Sets the destination variable to the artifact path when non-empty, else empty
@@ -431,14 +402,12 @@ validate_repo() {
 #
 # Returns:
 # - 0 on success or when the tool is disabled or already written
-# - 1 when the destination variable name is missing
+# - 1 when the destination variable name is missing or the tool is unknown
 write_commit_tool_file() {
 	local dest_var="${1:-}"
-	local enabled="${2:-}"
+	local tool="${2:-}"
 	local commit="${3:-}"
 	local tracker_file="${4:-}"
-	local write_fn="${5:-}"
-	local tool="${6:-}"
 
 	if [[ -z "${dest_var}" ]]; then
 		echo "write_commit_tool_file:: destination variable is required" >&2
@@ -447,9 +416,18 @@ write_commit_tool_file() {
 
 	printf -v "${dest_var}" '%s' ""
 
-	if [[ "${enabled}" != "true" ]]; then
-		return 0
-	fi
+	array_contains "${tool}" "${ENABLED_TOOLS[@]}" || return 0
+
+	local write_fn
+	case "${tool}" in
+		jira) write_fn=write_jira_details ;;
+		linear) write_fn=write_linear_details ;;
+		github) write_fn=write_pr_details ;;
+		*)
+			echo "write_commit_tool_file:: unknown tool '${tool}'" >&2
+			return 1
+			;;
+	esac
 
 	if [[ ! -s "${tracker_file}" ]]; then
 		if ! skip_tool_on_failure "${tool}" "${write_fn}" "${commit}" "${tracker_file}"; then
@@ -483,54 +461,35 @@ process_commits() {
 
 	local failed=0
 	local commit
-	local short_commit
-	local commit_dir
-	local diff_file
-	local jira_link
-	local linear_link
-	local github_link
-	local pr_file
 	for commit in "${COMMITS[@]}"; do
+		local short_commit
 		if ! short_commit=$(git_cmd rev-parse --short "${commit}" 2>/dev/null); then
 			echo "process_commits:: Failed to get short commit hash for ${commit}" >&2
 			failed=1
 			continue
 		fi
 
-		commit_dir="${OUTPUT_PATH}/${short_commit}"
+		local commit_dir="${OUTPUT_PATH}/${short_commit}"
 		if ! mkdir -p "${commit_dir}" 2>/dev/null; then
 			echo "process_commits:: Failed to create commit directory: ${commit_dir}" >&2
 			failed=1
 			continue
 		fi
 
-		diff_file="${commit_dir}/diff.txt"
-		if [[ ! -f "${diff_file}" ]]; then
-			if ! write_commit_details "${commit}" "${diff_file}"; then
-				echo "process_commits:: Failed to write commit details for ${commit}" >&2
-				failed=1
-			fi
+		local diff_file="${commit_dir}/diff.txt"
+		if ! write_commit_details "${commit}" "${diff_file}"; then
+			echo "process_commits:: Failed to write commit details for ${commit}" >&2
+			failed=1
 		fi
 
-		write_commit_tool_file jira_link \
-			"${CHECK_JIRA}" "${commit}" "${commit_dir}/jira.txt" write_jira_details jira
+		local jira_link
+		write_commit_tool_file jira_link jira "${commit}" "${commit_dir}/jira.txt"
 
-		write_commit_tool_file linear_link \
-			"${CHECK_LINEAR}" "${commit}" "${commit_dir}/linear.txt" write_linear_details linear
+		local linear_link
+		write_commit_tool_file linear_link linear "${commit}" "${commit_dir}/linear.txt"
 
-		github_link=""
-		if [[ "${CHECK_GITHUB}" == "true" ]]; then
-			pr_file="${commit_dir}/pr.json"
-			if needs_pr_refresh "${pr_file}"; then
-				if skip_tool_on_failure github write_pr_details "${commit}" "${pr_file}"; then
-					github_link="${pr_file}"
-				else
-					echo "process_commits:: Failed to write PR details for ${commit}" >&2
-				fi
-			else
-				github_link="${pr_file}"
-			fi
-		fi
+		local github_link
+		write_commit_tool_file github_link github "${commit}" "${commit_dir}/pr.json"
 
 		print_section
 		print_field "Commit" "${short_commit}" "commit"
@@ -538,9 +497,11 @@ process_commits() {
 		if [[ -n "${jira_link}" ]]; then
 			print_field "Jira" "${jira_link}" "jira"
 		fi
+
 		if [[ -n "${linear_link}" ]]; then
 			print_field "Linear" "${linear_link}" "linear"
 		fi
+
 		if [[ -n "${github_link}" ]]; then
 			print_field "GitHub" "${github_link}" "github"
 		fi
@@ -589,7 +550,7 @@ apply_repo() {
 	return 0
 }
 
-# Processes one repository through validation, commit export, and meetings stub
+# Processes one repository through validation, commit export, involvement PRs, and meetings stub
 #
 # Inputs:
 # - $1: repo value in path:branch form
@@ -597,7 +558,7 @@ apply_repo() {
 # Side Effects:
 # - Sets REPO_PATH, BRANCH, REPO_NAME, COMMITS, OUTPUT_PATH, and sanitized names
 # - Prints === spec (N commit|commits) === after commits are collected
-# - Creates commit and meeting output directories
+# - Creates commit directories, prs directories when github stays enabled, and meeting directories when coworker stays enabled
 # - May disable github or coworker after mid-run failures
 #
 # Returns:
@@ -616,6 +577,7 @@ process_repo() {
 	if ((${#COMMITS[@]} == 1)); then
 		commit_noun="commit"
 	fi
+
 	echo "=== ${spec} (${#COMMITS[@]} ${commit_noun}) ==="
 
 	if ! sanitize_names "${AUTHOR}" "${BRANCH}"; then
@@ -632,13 +594,13 @@ process_repo() {
 
 	process_commits || return 1
 
-	if [[ "${CHECK_GITHUB}" == "true" ]]; then
+	if array_contains github "${ENABLED_TOOLS[@]}"; then
 		if ! skip_tool_on_failure github process_involvement_prs; then
 			echo "process_repo:: Failed involvement PRs" >&2
 		fi
 	fi
 
-	if [[ "${CHECK_COWORKER}" == "true" ]]; then
+	if array_contains coworker "${ENABLED_TOOLS[@]}"; then
 		local meetings_dir="${OUTPUT_PATH}/meetings"
 		if ! mkdir -p "${meetings_dir}" 2>/dev/null; then
 			echo "process_repo:: Failed to create meetings directory: ${meetings_dir}" >&2
@@ -672,8 +634,8 @@ process_involvement_prs() {
 
 	local prs_root="${OUTPUT_PATH}/prs"
 	local counts=""
+	local count=""
 	local role
-	local count
 	for role in merged reviewed commented; do
 		count=$(jq 'length' "${prs_root}/${role}/index.json" 2>/dev/null) || count="unknown"
 		counts="${counts}${counts:+, }${role} ${count}"
@@ -716,6 +678,7 @@ _setup() {
 			echo "_setup:: shared library not found: ${lib_file}" >&2
 			return 1
 		fi
+
 		# shellcheck disable=SC1090
 		source "${lib_file}"
 	done
@@ -730,6 +693,7 @@ _setup() {
 			echo "_setup:: tool library not found: ${tool_lib}" >&2
 			return 1
 		fi
+
 		# shellcheck disable=SC1090
 		source "${tool_lib}"
 	done

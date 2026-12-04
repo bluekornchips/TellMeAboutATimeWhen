@@ -3,23 +3,33 @@
 # Test suite for tools/lib/util.sh
 #
 
+# Resolve script paths for the suite
+#
+# Side Effects:
+# - Exports GIT_ROOT, SCRIPT, and HELPER
+#
+# Returns:
+# - 0 on success
 setup_file() {
 	# shellcheck disable=SC1090
 	source "$(git rev-parse --show-toplevel)/tests/helpers/bats-setup.sh"
 	bats_resolve_paths "tools/lib/util.sh" || return 1
-	# shellcheck disable=SC1090
-	source "${HELPER}"
-	init_shared_fixtures || return 1
 
 	return 0
 }
 
+# Source libs and export REPO_PATH
+#
+# Side Effects:
+# - Sources shared libs
+# - Exports REPO_PATH
+#
+# Returns:
+# - 0 on success
 setup() {
 	TEST_DIR="${BATS_TEST_TMPDIR:-$(mktemp -d)}"
 	export TEST_DIR
 	cd "${GIT_ROOT}" || return 1
-	# shellcheck disable=SC1090
-	source "${HELPER}"
 	# shellcheck disable=SC1090
 	source "${GIT_ROOT}/tests/helpers/bats-setup.sh"
 	bats_source_libs

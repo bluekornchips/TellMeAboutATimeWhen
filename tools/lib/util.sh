@@ -3,8 +3,6 @@
 # Shared micro-helpers for tell-me-about tools and orchestrator.
 #
 
-declare -F require_cmd >/dev/null 2>&1 && return 0
-
 # Checks that a command exists on PATH
 #
 # Inputs:
@@ -52,3 +50,8 @@ array_contains() {
 
 	return 1
 }
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+	echo "util.sh:: source this file from tell-me-about.sh; do not run it directly" >&2
+	exit 1
+fi

@@ -36,6 +36,7 @@ extract_ticket_ids_from_text() {
 		if array_contains "${ticket_id}" "${ticket_ids[@]}"; then
 			continue
 		fi
+
 		ticket_ids+=("${ticket_id}")
 		echo "${ticket_id}"
 	done
@@ -120,36 +121,34 @@ extract_ticket_ids() {
 # - $1: commit hash
 # - $2: output file
 # - $3: fetch function name, called with one ticket ID
-# - $4: caller name for error prefixes
 #
 # Side Effects:
 # - Writes ticket details to the output file when tickets are found
-# - Does not create an empty file when no tickets are found
-# - Logs hard fetch failures, status 1, and stays quiet on status 2 not-found
+# - Deletes the output file when no tickets were stored or any fetch hard-fails
+# - Stays quiet on status 2 not-found
 #
 # Returns:
 # - 0 on success, including quiet not-found misses with no hard failures
-# - 1 when setup fails or any fetch returns status 1
+# - 1 when setup fails or any fetch returns a status other than 0 or 2
 write_ticket_details() {
 	local commit="${1:-}"
 	local output_file="${2:-}"
-	local caller="${4:-write_ticket_details}"
+	local fetch_fn="${3:-}"
 
 	if [[ -z "${commit}" || -z "${output_file}" ]]; then
-		echo "${caller}:: commit or output file is not set" >&2
+		echo "write_ticket_details:: commit or output file is not set" >&2
 		return 1
 	fi
 
-	local fetch_fn="${3:-}"
 	if [[ -z "${fetch_fn}" ]]; then
-		echo "${caller}:: fetch function is not set" >&2
+		echo "write_ticket_details:: fetch function is not set" >&2
 		return 1
 	fi
 
 	local commit_dir
 	commit_dir=$(dirname "${output_file}")
 	if [[ ! -d "${commit_dir}" ]]; then
-		echo "${caller}:: Commit directory does not exist: ${commit_dir}" >&2
+		echo "write_ticket_details:: Commit directory does not exist: ${commit_dir}" >&2
 		return 1
 	fi
 
@@ -158,13 +157,13 @@ write_ticket_details() {
 	[[ -z "${ticket_ids}" ]] && return 0
 
 	if ! : >"${output_file}"; then
-		echo "${caller}:: Failed to write to output file: ${output_file}" >&2
+		echo "write_ticket_details:: Failed to write to output file: ${output_file}" >&2
 		return 1
 	fi
 
 	local wrote=0
 	local hard_failed=0
-	local fetch_status
+	local fetch_status=0
 	local ticket_id
 	while IFS= read -r ticket_id; do
 		[[ -z "${ticket_id}" ]] && continue
@@ -174,14 +173,16 @@ write_ticket_details() {
 			wrote=1
 		else
 			fetch_status=$?
-			if [[ "${fetch_status}" -eq 1 ]]; then
-				echo "${caller}:: Failed to fetch: ${ticket_id}" >&2
-				hard_failed=1
+			if [[ "${fetch_status}" -eq 2 ]]; then
+				continue
 			fi
+
+			echo "write_ticket_details:: Failed to fetch: ${ticket_id}" >&2
+			hard_failed=1
 		fi
 	done <<<"${ticket_ids}"
 
-	if [[ "${wrote}" -eq 0 ]]; then
+	if [[ "${hard_failed}" -ne 0 || "${wrote}" -eq 0 ]]; then
 		rm -f "${output_file}"
 	fi
 
@@ -190,18 +191,7 @@ write_ticket_details() {
 	return 0
 }
 
-# Reports that this library must be sourced, not executed
-#
-# Returns:
-# - 1 always
-main() {
-	echo "tickets.sh:: source this file from tell-me-about.sh; do not run it directly" >&2
-	return 1
-}
-
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-	set -eo pipefail
-	umask 077
-	main "$@"
-	exit $?
+	echo "tickets.sh:: source this file from tell-me-about.sh; do not run it directly" >&2
+	exit 1
 fi

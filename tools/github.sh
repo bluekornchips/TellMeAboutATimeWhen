@@ -16,9 +16,7 @@ INVOLVEMENT_SCHEMA_VERSION="1"
 is_github_username() {
 	local login="${1:-}"
 
-	if [[ "${login}" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$ ]]; then
-		return 0
-	fi
+	[[ "${login}" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$ ]] && return 0
 
 	return 1
 }
@@ -59,19 +57,15 @@ set_github_user() {
 # Returns:
 # - 0 on success
 # - 1 on failure
-check_github_dependencies() {
+check_github() {
 	local missing=0
 
-	if ! command -v jq >/dev/null 2>&1; then
-		echo "check_github_dependencies:: jq is required for GitHub operations but is not installed" >&2
-		missing=1
-	fi
+	require_cmd jq check_github || missing=1
 
-	if ! command -v gh >/dev/null 2>&1; then
-		echo "check_github_dependencies:: GitHub CLI (gh) is not installed" >&2
+	if ! require_cmd gh check_github; then
 		missing=1
 	elif ! gh auth status >/dev/null 2>&1; then
-		echo "check_github_dependencies:: GitHub CLI is not authenticated" >&2
+		echo "check_github:: GitHub CLI is not authenticated" >&2
 		missing=1
 	fi
 
@@ -90,10 +84,11 @@ check_github_dependencies() {
 # - $1: commit hash
 #
 # Outputs:
-# - PR JSON objects to stdout, one per matching pull request
+# - One JSON array of pull requests with number, title, url, state, mergedAt,
+#   createdAt, and body
 #
 # Returns:
-# - 0 on success
+# - 0 on success, including an empty array when the commit has no pulls
 # - 1 on failure
 get_pr_details() {
 	local commit="${1:-}"
@@ -113,50 +108,24 @@ get_pr_details() {
 	repo_slug=$(resolve_remote_owner_repo) || return 1
 
 	local pr_list
-	pr_list=$(gh api "/repos/${repo_slug}/commits/${full_hash}/pulls" 2>/dev/null) || return 1
-
-	[[ -z "${pr_list}" || "${pr_list}" == "[]" || "${pr_list}" == "null" ]] && return 1
-
-	local pr_numbers
-	if ! pr_numbers=$(echo "${pr_list}" | jq -r '.[].number' 2>/dev/null); then
-		echo "get_pr_details:: Failed to parse PR numbers" >&2
+	if ! pr_list=$(gh api "/repos/${repo_slug}/commits/${full_hash}/pulls" 2>/dev/null); then
+		echo "get_pr_details:: Failed to list pull requests for ${commit}" >&2
 		return 1
 	fi
 
-	[[ -z "${pr_numbers}" ]] && return 1
-
-	local pr_number
-	while IFS= read -r pr_number; do
-		if [[ -n "${pr_number}" ]]; then
-			gh pr view "${pr_number}" --repo "${repo_slug}" --json number,title,url,state,mergedAt,createdAt,body 2>/dev/null || continue
-		fi
-	done <<<"${pr_numbers}"
-
-	return 0
-}
-
-# Returns whether a commit-linked PR artifact should be refreshed
-#
-# Inputs:
-# - $1: pr.json path
-#
-# Returns:
-# - 0 when refresh is needed
-# - 1 when the existing file can be kept
-needs_pr_refresh() {
-	local pr_file="${1:-}"
-
-	[[ -z "${pr_file}" ]] && return 0
-	[[ ! -f "${pr_file}" ]] && return 0
-
-	local pr_file_contents
-	if ! pr_file_contents=$(<"${pr_file}"); then
-		return 0
+	if [[ -z "${pr_list}" || "${pr_list}" == "null" ]]; then
+		pr_list="[]"
 	fi
 
-	[[ "${pr_file_contents}" == "[]" ]] && return 0
+	local formatted
+	if ! formatted=$(printf '%s\n' "${pr_list}" | jq '[.[] | {number, title, url, state, mergedAt, createdAt, body}]' 2>/dev/null); then
+		echo "get_pr_details:: Failed to format pull request data" >&2
+		return 1
+	fi
 
-	return 1
+	printf '%s\n' "${formatted}"
+
+	return 0
 }
 
 # Writes PR details for a commit to a JSON file
@@ -165,9 +134,12 @@ needs_pr_refresh() {
 # - $1: commit hash
 # - $2: output file
 #
+# Side Effects:
+# - Writes pr.json only when the lookup succeeds, including an empty array
+#
 # Returns:
 # - 0 on success
-# - 1 on failure
+# - 1 on failure with no file written
 write_pr_details() {
 	local commit="${1:-}"
 	local pr_file="${2:-}"
@@ -178,20 +150,12 @@ write_pr_details() {
 	fi
 
 	local pr_data
-	if ! pr_data=$(get_pr_details "${commit}" 2>/dev/null); then
-		pr_data=""
-	fi
+	pr_data=$(get_pr_details "${commit}") || return 1
 
-	if [[ -z "${pr_data}" ]]; then
-		if ! printf '%s\n' "[]" >"${pr_file}" 2>/dev/null; then
-			echo "write_pr_details:: Failed to create PR file: ${pr_file}" >&2
-			return 1
-		fi
-	else
-		if ! printf '%s\n' "${pr_data}" | jq -s '.' >"${pr_file}" 2>/dev/null; then
-			echo "write_pr_details:: Failed to format PR data as JSON" >&2
-			return 1
-		fi
+	if ! printf '%s\n' "${pr_data}" >"${pr_file}" 2>/dev/null; then
+		echo "write_pr_details:: Failed to create PR file: ${pr_file}" >&2
+		rm -f "${pr_file}"
+		return 1
 	fi
 
 	return 0
@@ -254,9 +218,7 @@ involvement_indexes_current() {
 	[[ -f "${sig_file}" ]] || return 1
 
 	local actual
-	if ! actual=$(<"${sig_file}"); then
-		return 1
-	fi
+	actual=$(<"${sig_file}") || return 1
 
 	[[ "${actual}" == "${expected}" ]] || return 1
 
@@ -303,9 +265,9 @@ search_prs_by_involvement() {
 	fi
 
 	local fields="number,title,url,state,author,createdAt,updatedAt,closedAt"
-	local limit
-	local query
-	local selector
+	local limit=0
+	local query=()
+	local selector=""
 	case "${role}" in
 	merged)
 		# No server-side merged-by filter exists, so the whole merged window is
@@ -337,6 +299,10 @@ search_prs_by_involvement() {
 
 	local error_file
 	error_file=$(mktemp "${TMPDIR:-/tmp}/tellme-gh-XXXXXX") || return 1
+	chmod 0600 "${error_file}" || {
+		rm -f "${error_file}"
+		return 1
+	}
 
 	local query_output
 	if ! query_output=$("${query[@]}" 2>"${error_file}"); then
@@ -345,12 +311,14 @@ search_prs_by_involvement() {
 		rm -f "${error_file}"
 		return 1
 	fi
+
 	rm -f "${error_file}"
 
 	local fetched
 	fetched=$(printf '%s\n' "${query_output:-[]}" | jq 'length' 2>/dev/null) || fetched=0
 	if [[ "${fetched}" -ge "${limit}" ]]; then
-		echo "search_prs_by_involvement:: ${role} hit the ${limit} result limit, results may be incomplete" >&2
+		echo "search_prs_by_involvement:: ${role} hit the ${limit} result limit" >&2
+		return 1
 	fi
 
 	local stamped
@@ -371,7 +339,8 @@ search_prs_by_involvement() {
 # Refreshes all three roles together when the sidecar signature does not match
 # the current repo, GitHub user, and date window. Empty arrays are valid cache
 # hits. The signature is written only after every role search and index write
-# succeeds.
+# succeeds. Setup failures return before any index is written. A failed role
+# writes no index for that role and removes the signature.
 #
 # Inputs:
 # - $1: analysis root path, typically OUTPUT_PATH
@@ -379,12 +348,13 @@ search_prs_by_involvement() {
 #
 # Side Effects:
 # - Creates prs/{merged,reviewed,commented}/ directories
-# - Writes index.json for each role
+# - Writes index.json for each role that succeeds
 # - Writes prs/.signature after a successful refresh
+# - Removes prs/.signature when a role search fails
 #
 # Returns:
 # - 0 on success
-# - 1 on path or role-fetch errors after writing empty indexes
+# - 1 on setup failure or when any role search fails
 write_involvement_prs() {
 	local output_root="${1:-}"
 
@@ -412,14 +382,11 @@ write_involvement_prs() {
 	expected_sig=$(involvement_signature "${repo_slug}" "${GITHUB_USER}" \
 		"${PERIOD_START}" "${PERIOD_END}") || return 1
 
-	if involvement_indexes_current "${output_root}" "${expected_sig}"; then
-		return 0
-	fi
+	involvement_indexes_current "${output_root}" "${expected_sig}" && return 0
 
+	local index_file=""
+	local pr_data=""
 	local role
-	local index_file
-	local pr_data
-	local fetch_failed=0
 	for role in merged reviewed commented; do
 		index_file="${output_root}/prs/${role}/index.json"
 
@@ -429,21 +396,17 @@ write_involvement_prs() {
 		fi
 
 		if ! pr_data=$(search_prs_by_involvement "${role}" "${GITHUB_USER}" "${repo_slug}"); then
-			echo "write_involvement_prs:: Writing empty ${role} index, the fetch above failed" >&2
-			pr_data="[]"
-			fetch_failed=1
+			echo "write_involvement_prs:: Failed ${role} search, leaving index unset" >&2
+			rm -f "${index_file}" "${output_root}/prs/.signature"
+			return 1
 		fi
 
 		if ! printf '%s\n' "${pr_data}" >"${index_file}" 2>/dev/null; then
 			echo "write_involvement_prs:: Failed to write index: ${index_file}" >&2
+			rm -f "${index_file}" "${output_root}/prs/.signature"
 			return 1
 		fi
 	done
-
-	if [[ "${fetch_failed}" -ne 0 ]]; then
-		rm -f "${output_root}/prs/.signature"
-		return 1
-	fi
 
 	if ! printf '%s' "${expected_sig}" >"${output_root}/prs/.signature" 2>/dev/null; then
 		echo "write_involvement_prs:: Failed to write involvement signature" >&2
@@ -453,18 +416,7 @@ write_involvement_prs() {
 	return 0
 }
 
-# Reports that this library must be sourced, not executed
-#
-# Returns:
-# - 1 always
-main() {
-	echo "github.sh:: source this file from tell-me-about.sh; do not run it directly" >&2
-	return 1
-}
-
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-	set -eo pipefail
-	umask 077
-	main "$@"
-	exit $?
+	echo "github.sh:: source this file from tell-me-about.sh; do not run it directly" >&2
+	exit 1
 fi
